@@ -45,6 +45,17 @@ Use plain `check` for a full verification, including in CI. `check <name>` runs 
 
 A cacheable test must declare the source, tests, fixtures, configuration, and other files that affect its result. Include any relevant ignored files explicitly. The planner fingerprint includes the runner and environment. It falls back to a full run when the workspace snapshot is missing or contains changes without a declared owner. Unmatched inputs, unverifiable runners, live-service checks and checks with failed or refreshed evidence are run fresh. If inputs change during an affected run, rerun to collect current evidence.
 
+## Wrap selected checks
+
+```sh
+contract.py wrap "Verify checkout" --standing checkout --ref 1a2b3c4d
+contract.py resolve 5e6f7a8b
+```
+
+Use the same global options as for `declare`. Repeat `--standing` to select several checks, or use `--all-standing` to select every active standing contract at creation. The selected tests and their prerequisites run fresh in one graph check. Repeat `--ref` to require existing evidence from the same session. A reference requires a satisfied source.
+
+`wrap` creates a sequence, prints its ID, runs its witnesses, and closes the sequence when they all pass. A failed witness leaves the wrapper open. After a repair or a source contract is satisfied, run `resolve <wrap-id>` in the same session to rerun the witnesses and close the wrapper. Use `status <wrap-id>` to inspect it. Select required checks explicitly.
+
 ## Session lifecycle
 
 1. Declare a root with `--action sequence` when an outcome has multiple required tests. Give each child its standing test and add `--parent <id>`. Use a runnable standing test directly for a single outcome.

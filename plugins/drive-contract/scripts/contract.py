@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -79,6 +80,10 @@ def run_command(run, args):
 def run_locked(run, args):
     if getattr(args, 'id', None):
         node(args.id)
+    if args.verb == 'wrap':
+        return wrap_contracts(run, args)
+    if args.verb == 'resolve':
+        return resolve_wrap(run, args.id)
     if args.verb == 'hold':
         for blocker in args.blocked_by:
             node(blocker)
@@ -99,6 +104,69 @@ def run_locked(run, args):
         with regressions.mutation_lock(run.project):
             return archive_command(run, args)
     return archive_command(run, args)
+
+
+def wrap_contracts(run, args):
+    if not args.claim.strip() or not (args.all_standing or args.standing or args.ref):
+        raise ValueError('Give wrap a claim and select standing contracts or session references')
+    names = tuple(dict.fromkeys(args.standing or ()))
+    if args.all_standing or names:
+        active = regressions.load(run.project)
+        regressions.order(active)
+        if args.all_standing:
+            names = tuple(active)
+        if not names:
+            raise ValueError('No active standing contracts to wrap')
+        regressions.order(active, names)
+
+    references = tuple(dict.fromkeys(args.ref))
+    for reference in references:
+        node(reference)
+
+    root = core.declare(args.claim, 'sequence', intent='Verify the caller-selected contract evidence')
+    children = []
+    if names:
+        action = shlex.join([sys.executable, str(Path(__file__).resolve()),
+                             '--project', str(run.project), 'check', *names])
+        children.append(core.declare('Fresh standing checks for ' + ', '.join(names), action, parent_id=root))
+    for reference in references:
+        children.append(core.declare(f'Require satisfied session evidence {reference}',
+                                     f'contract:{reference}', parent_id=root))
+    core.record_event('wrapped', root, children=children)
+    print(f'Wrap root: {root}', flush=True)
+    result = resolve_wrap(run, root)
+    if result:
+        print(f'Wrap remains open. Resume with: {run.command("resolve", root)}')
+    return result
+
+
+def resolve_wrap(run, root):
+    wrapper = latest(rows(run.ledger), 'wrapped').get(root)
+    parent = node(root)
+    if wrapper is None or parent['children'] != wrapper['children']:
+        raise ValueError(f'{root} is not an intact wrap')
+    if parent['status'] in SATISFIED:
+        print(f'Wrap satisfied: {root}')
+        return 0
+
+    # Re-run every witness before closing the parent, including after a failed attempt.
+    for child in wrapper['children']:
+        result = archive_command(run, argparse.Namespace(verb='iterate', id=child))
+        if result:
+            return result
+    for cid in (*wrapper['children'], root):
+        if cid == root:
+            result = archive_command(run, argparse.Namespace(verb='iterate', id=root))
+            if result:
+                return result
+        result = archive_command(run, argparse.Namespace(
+            verb='mark', id=cid, proof=f'Explicit wrap {root} verified. See {run.ledger}.',
+            scope_note='Checked the selected standing tests and satisfied session references',
+        ))
+        if result:
+            return result
+    print(f'Wrap satisfied: {root}', flush=True)
+    return 0
 
 
 def project_command(project, args, session):
@@ -190,6 +258,13 @@ def main():
     mark.add_argument('--proof', required=True)
     mark.add_argument('--scope-note', help='explain the scope of an archived global layer gate')
     commands.add_parser('status').add_argument('id')
+    wrap = commands.add_parser('wrap', help='create and verify a sequence from explicitly selected contracts')
+    wrap.add_argument('claim')
+    selections = wrap.add_mutually_exclusive_group()
+    selections.add_argument('--standing', action='append', metavar='NAME', help='run this standing check and its prerequisites')
+    selections.add_argument('--all-standing', action='store_true', help='select all current active standing contracts')
+    wrap.add_argument('--ref', action='append', default=[], metavar='ID', help='require satisfied evidence from this session')
+    commands.add_parser('resolve', help='rerun and close an open wrap').add_argument('id')
     check = commands.add_parser('check')
     check.add_argument('--affected', action='store_true', help='reuse current passing evidence where possible')
     check.add_argument('--plan', action='store_true', help='explain decisions without running tests')

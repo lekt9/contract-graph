@@ -225,6 +225,44 @@ class ContractRegressions(unittest.TestCase):
         self.assertEqual(inhibited.returncode, 1, inhibited.stdout + inhibited.stderr)
         self.assertIn('inhibit', (inhibited.stdout + inhibited.stderr).lower())
 
+    def test_wrap_runs_selected_standing_checks_and_resumes_after_failure(self):
+        self.define('checkout', ['./contract-test'])
+        self.define('confirmation', ['./contract-test'], ['checkout'])
+        self.define('unrelated', [sys.executable, '-c', 'raise SystemExit(1)'])
+        self.behavior.write_text('unavailable\n')
+        first = self.cli('wrap', 'Verify the checkout flow', '--standing', 'confirmation')
+        output = first.stdout + first.stderr
+        self.assertEqual(first.returncode, 1, output)
+        root = re.search(r'Wrap root: ([a-f0-9]{8})', output).group(1)
+        self.assertNotIn('[satisfied] ' + root, self.successful('status', root))
+
+        self.behavior.write_text('expected\n')
+        self.successful('resolve', root)
+        self.assertIn('[satisfied] ' + root, self.successful('status', root))
+        results = json.loads((self.project / '.contract-runs/check-results.json').read_text())
+        self.assertEqual(set(results), {'checkout', 'confirmation'})
+        self.assertTrue(all(entry['status'] == 'PASS' for entry in results.values()))
+
+        all_checks = self.cli('wrap', 'Verify every standing contract', '--all-standing')
+        self.assertEqual(all_checks.returncode, 1, all_checks.stdout + all_checks.stderr)
+        full_results = json.loads((self.project / '.contract-runs/check-results.json').read_text())
+        self.assertEqual(full_results['unrelated']['status'], 'FAIL')
+
+    def test_wrap_requires_explicit_session_evidence_and_validates_before_declaring(self):
+        source = self.declare()
+        unknown = self.cli('wrap', 'Invalid wrapper', '--ref', '00000000')
+        self.assertEqual(unknown.returncode, 2, unknown.stdout + unknown.stderr)
+        self.assertNotIn('Wrap root:', unknown.stdout)
+        wrapped = self.cli('wrap', 'Verify prepared evidence', '--ref', source)
+        self.assertEqual(wrapped.returncode, 1, wrapped.stdout + wrapped.stderr)
+        root = re.search(r'Wrap root: ([a-f0-9]{8})', wrapped.stdout).group(1)
+        self.assertNotIn('[satisfied] ' + source, self.successful('status', source))
+
+        self.successful('iterate', source)
+        self.successful('mark', source, '--proof', 'The fixture passed')
+        self.successful('resolve', root)
+        self.assertIn('[satisfied] ' + root, self.successful('status', root))
+
 
 if __name__ == '__main__':
     unittest.main()

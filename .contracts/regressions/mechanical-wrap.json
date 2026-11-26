@@ -1,0 +1,10 @@
+{
+  "claim": "Wrap verifies explicit standing and session evidence, stays open after failure, and closes after a successful retry",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_regressions.ContractRegressions.test_wrap_runs_selected_standing_checks_and_resumes_after_failure",
+    "tests.test_contract_regressions.ContractRegressions.test_wrap_requires_explicit_session_evidence_and_validates_before_declaring"
+  ]
+}
