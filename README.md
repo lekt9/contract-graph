@@ -49,6 +49,14 @@ Invoke the runner with `--project /path/to/project` before the command when work
 
 Use `--repair` on `watch` or `event` to enable Codex repair dispatch. An event run includes matching contracts, their downstream dependents, and the prerequisites needed to run that selection. A failing prerequisite blocks its dependents. The runner records the initial check and, when a repair is attempted, the fresh recheck.
 
+## How it connects to an agent
+
+The Codex plugin integrates with Codex through skills and session hooks. The optional terminal footer reflects contract progress inside Codex. The Contract Graph runner owns the checks and their evidence. A file watcher or external event producer can trigger checks while Codex is closed. With repair enabled, the runner starts a Codex session for a failed check and verifies the result after that session returns.
+
+An event subscription is the **receptor** in the neuron analogy. It matches a signal such as `schema.published` and selects the contracts to check. Dependency edges determine which checks can run next. A failure can wake an agent. A passing check can finish without a model call.
+
+A **contract-native agent** is a proposed next step. Its session loop would use the graph to choose the next task, resume from recorded evidence, and finish when the required checks pass. [Design and intuition](docs/design.md#a-contract-native-agent) describes how this could work on a harness such as Pi.
+
 ## Documentation
 
 - [Design and intuition](docs/design.md) explains the contract model, the build-cache analogy, and where the neuron analogy helps.

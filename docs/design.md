@@ -16,7 +16,7 @@ There are two ways to draw a prerequisite. `requires` says a prerequisite must p
 
 **Build layers.** A reusable test result resembles a build cache entry. It applies to an explicitly declared set of inputs, command, runtime and upstream evidence. When those inputs change, the runner needs a fresh result. An undeclared workspace change forces a full check because the runner cannot attribute it to one guarantee. Keep time-sensitive checks fresh by leaving caching disabled.
 
-**Neurons.** In biology, a neuron integrates inputs that can make firing more or less likely. Once the neuron fires, its output can affect other cells. This inspires the idea that an event at one part of a network can activate a local chain of work. In Contract Graph, firing means scheduling a test. Edges are explicit prerequisites with discrete results. The check graph is acyclic and the system records why each contract ran. The picture in the viewer is a way to inspect that network. [Summation of synaptic potentials](https://www.ncbi.nlm.nih.gov/books/NBK11104/) · [Hodgkin and Huxley on action potentials](https://www.damtp.cam.ac.uk/user/gold/pdfs/teaching/old_literature/HodgkinHuxley.pdf)
+**Neurons.** In biology, a neuron integrates inputs that can make firing more or less likely. Once the neuron fires, its output can affect other cells. This inspires the idea that an event at one part of a network can activate a local chain of work. A subscription plays the role of a receptor and matches a declared signal. Firing means scheduling a test. Edges are explicit prerequisites with discrete results. The check graph is acyclic and the system records why each contract ran. The picture in the viewer is a way to inspect that network. [Summation of synaptic potentials](https://www.ncbi.nlm.nih.gov/books/NBK11104/) · [Hodgkin and Huxley on action potentials](https://www.damtp.cam.ac.uk/user/gold/pdfs/teaching/old_literature/HodgkinHuxley.pdf)
 
 ## What stays in charge
 
@@ -25,3 +25,14 @@ The declaration defines the guarantee. The graph defines what can run and what c
 A monitor receipts each named delivery locally. The first failed check in an unresolved incident can wake a repair agent. Further events still run checks, and a recorded pass allows a later failure to open a new incident. This limits repeated agent launches while leaving the failure observable. The browser graph and Codex footer display tracked evidence so the person driving the work can see what passed, what failed, and what is waiting.
 
 The session workflow retains the archived May 2026 Contract wavefront from `Unbrowse/contract` at `6f698b7458ecfb12d2808fc6ab77fb2f8a693541`. Contract Graph adds standing tests, affected-check planning, persistent check results and event dispatch around that runtime.
+
+## A contract-native agent
+
+Today the Codex integration uses skills and hooks inside a normal session. The independent monitor can start a Codex session on a failed check, then recheck when it returns. The proposed contract-native loop would consult the graph throughout the session.
+
+1. Define an observable outcome and the required checks. Keep reusable guarantees in the project so they can be checked later.
+2. Run the ready checks and give the model the failing assertion, relevant prerequisites, and any usable evidence from earlier work. The model investigates and edits the implementation.
+3. Recheck after an edit. A passing prerequisite unlocks dependents. After an interruption, reuse still-valid evidence and continue with the checks that remain.
+4. Close the task when its required checks pass. A later event can reopen the affected guarantees. Consequential actions such as deployment could also have explicit prerequisite checks.
+
+Pi is one possible host for this design. Its extension hooks and SDK can host the model, tools, and conversation, while Contract Graph supplies the work queue and completion evidence. An initial experiment could compare ordinary Pi with this loop on the same regressions and measure verified fixes, false passes, token cost, and recovery after interruption. The strength of each guarantee still depends on the test that represents it. [Pi](https://pi.dev/)
