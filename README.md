@@ -65,4 +65,4 @@ A **contract-native agent** is a proposed next step. Its session loop would use 
 - [Design and intuition](docs/design.md) explains the contract model, the build-cache analogy, and where the neuron analogy helps.
 - [Monitoring and repair](docs/monitoring.md) walks through a runnable example and explains delivery IDs, incidents, and operating a watcher.
 - [Command and declaration reference](docs/reference.md) covers declarations, caching, graph relationships, and session evidence.
-- [Codex and Claude Code](docs/integrations.md) covers installation, the two skills, the live viewer, and the native Codex footer.
+- [Codex and Claude Code](docs/integrations.md) covers installation, the plugin skills, the live viewer, and the native Codex footer.

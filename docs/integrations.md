@@ -11,7 +11,7 @@ codex plugin marketplace add /absolute/path/to/contract-graph
 codex plugin add drive-contract@contract-archive
 ```
 
-Start a fresh Codex session. Use `/hooks` to review the plugin's PostToolUse and Stop hooks. Invoke `$drive-contract:contract-drive` to declare and drive an outcome. Invoke `$drive-contract:contract-graph` to open the live viewer.
+Start a fresh Codex session. Use `/hooks` to review the plugin's PostToolUse and Stop hooks. Invoke `$drive-contract:contract-drive` to declare and drive an outcome. Invoke `$drive-contract:contract-graph` to open the live viewer. Invoke `$drive-contract:run-workflow` to run or resume a project workflow with its own command, durable receipts, and standing contract gates.
 
 The native terminal footer shows the current thread's progress, failures, blockers and immediate dependencies. Register the provider on the machine that runs the Codex app server.
 
