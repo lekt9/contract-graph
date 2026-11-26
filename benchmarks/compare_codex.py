@@ -121,6 +121,7 @@ def attempt(path, case, arm):
         declared = bool(re.search(r'(?m)^\s*RESULT:\s*FIXED\s*$', report.pop('message', '')))
         patch = candidate_patch(project, revision)
         attempts = [report]
+        error = None
     else:
         queued = subprocess_cli(project, 'enqueue', 'benchmark.run', '--id', case.name)
         queued.check_returncode()
@@ -130,8 +131,9 @@ def attempt(path, case, arm):
         patch = (project / receipt['patch']).read_bytes() if receipt.get('patch') else b''
         attempts = [{k: v for k, v in row.items() if k in {'exit', 'state', 'usage'}}
                     for row in receipt['repairs'].values()]
+        error = receipt.get('error')
     verified, edited = verify_on_clean_fixture(path / f'{arm}-verify', case, patch)
-    return {'verified': verified, 'claimed_fixed': declared, 'false_pass': declared and not verified,
+    return {'verified': verified, 'claimed_fixed': declared, 'false_pass': declared and not verified, 'error': error,
             'seconds': round(time.monotonic() - started, 2), 'attempts': attempts, 'changed_paths': edited,
             'patch_sha256': hashlib.sha256(patch).hexdigest() if patch else None}
 

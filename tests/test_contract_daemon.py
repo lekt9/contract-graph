@@ -64,8 +64,9 @@ class ContractDaemonTest(unittest.TestCase):
         self.fail('Timed out waiting for a daemon receipt')
 
     def test_pins_the_delivery_and_routes_only_affected_contracts(self):
-        self.declare('source', 'assert open("source").read() == "good"', on=['file.changed'])
-        self.declare('client', 'pass', uses_evidence_from=['source'])
+        self.declare('source', 'assert open("source").read() == "good"; print("schema: good")', on=['file.changed'])
+        self.declare('client', 'import json, os; evidence = json.loads(os.environ["CONTRACT_EVIDENCE_JSON"]); '
+                     'assert evidence["source"]["output"].strip() == "schema: good"', uses_evidence_from=['source'])
         self.declare('unrelated', 'raise AssertionError("should not run")')
         (self.project / 'source').write_text('good')
         revision = self.commit()

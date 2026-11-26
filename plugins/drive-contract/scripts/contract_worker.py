@@ -8,10 +8,14 @@ import sys
 import tempfile
 
 
-def run_check(argv, project):
+def run_check(argv, project, evidence=None):
+    env = dict(os.environ)
+    env.pop('CONTRACT_EVIDENCE_JSON', None)
+    if evidence:
+        env['CONTRACT_EVIDENCE_JSON'] = json.dumps(evidence)
     with tempfile.TemporaryFile() as output:
         try:
-            result = subprocess.run(argv, cwd=project, stdin=subprocess.DEVNULL, stdout=output,
+            result = subprocess.run(argv, cwd=project, env=env, stdin=subprocess.DEVNULL, stdout=output,
                                     stderr=subprocess.STDOUT, timeout=120, check=False)
             code = result.returncode
         except subprocess.TimeoutExpired:
@@ -56,7 +60,7 @@ def main():
     request = json.load(sys.stdin)
     project = Path.cwd()
     if request['operation'] == 'check':
-        result = run_check(request['test'], project)
+        result = run_check(request['test'], project, request.get('evidence'))
     elif request['operation'] == 'repair':
         result = run_codex(project, request['prompt'])
     else:
