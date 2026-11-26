@@ -163,12 +163,14 @@ def finish_repair(project, contract, receipt, attempt):
 def candidate_patch(candidate, revision):
     # An alternate index includes new files without staging anything in either checkout.
     with TemporaryDirectory() as temporary:
-        env = dict(os.environ, GIT_INDEX_FILE=str(Path(temporary) / 'index'))
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(temporary) / 'index'), GIT_LITERAL_PATHSPECS='1')
         git(candidate, 'read-tree', revision, env=env)
-        selection = ['.']
-        if not git(candidate, 'ls-files', '--cached', '--', LOCAL_INDEX, env=env):
-            selection.append(f':(exclude){LOCAL_INDEX}')
-        git(candidate, 'add', '-A', '--', *selection, env=env)
+        git(candidate, 'add', '-u', '--', '.', env=env)
+        untracked = git(candidate, 'ls-files', '--others', '--exclude-standard', '-z', env=env)
+        new_paths = [path for path in untracked.split(b'\0') if path and path != os.fsencode(LOCAL_INDEX)]
+        if new_paths:
+            git(candidate, 'add', '--pathspec-from-file=-', '--pathspec-file-nul',
+                data=b'\0'.join(new_paths) + b'\0', env=env)
         return git(candidate, 'diff', '--cached', '--binary', revision, env=env)
 
 

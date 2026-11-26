@@ -164,6 +164,8 @@ def main():
         return
     report = {'schema': 1, 'implementation': head(ROOT),
               'codex_version': subprocess.check_output(['codex', '--version'], text=True).strip(), 'cases': []}
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(report, indent=2) + '\n')
     for case in CASES:
         with TemporaryDirectory(prefix='contract-codex-bench-') as directory, ThreadPoolExecutor(2) as pool:
             path = Path(directory)
@@ -172,7 +174,6 @@ def main():
                      **{arm: task.result() for arm, task in arms.items()}}
         report['cases'].append(entry)
         print(json.dumps(entry), flush=True)
-        args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, indent=2) + '\n')
     verify_report(args.out)
 
