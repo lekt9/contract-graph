@@ -1,0 +1,9 @@
+{
+  "claim": "Deployed failures are confirmed exactly once and recovery requires a fresh verification of the expected deployed revision",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_feedback.FeedbackTest.test_feedback_confirms_failures_and_requires_the_affected_deployment_to_pass"
+  ]
+}

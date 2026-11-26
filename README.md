@@ -72,6 +72,7 @@ The daemon owns the queue and starts workers for ready contracts. It can resume 
 ## Documentation
 
 - [Design and intuition](docs/design.md) explains the contract model, the build-cache analogy, and where the neuron analogy helps.
+- [App improvements and deployed feedback](docs/feedback.md) explains how to build one verified milestone at a time and keep incidents open through recovery.
 - [Monitoring and repair](docs/monitoring.md) covers the watcher, durable deliveries, and scoped daemon repairs.
 - [Daemon vs. vanilla Codex](benchmarks/README.md) describes the paired repair benchmark and how to rerun it.
 - [Command and declaration reference](docs/reference.md) covers declarations, caching, graph relationships, and session evidence.

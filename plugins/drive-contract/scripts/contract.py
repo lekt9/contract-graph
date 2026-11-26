@@ -296,11 +296,31 @@ def main():
     enqueue.add_argument('topic')
     enqueue.add_argument('--id', required=True, help='stable delivery identifier')
     commands.add_parser('daemon-status', help='show persisted daemon deliveries as JSON')
+    improve = commands.add_parser('improve', help='build or repair a committed app milestone and verify its patch')
+    improve.add_argument('topic')
+    improve.add_argument('--id', required=True, help='stable improvement delivery identifier')
+    observe = commands.add_parser('observe', help='check an environment and queue repair after confirmed failure')
+    observe.add_argument('journey')
+    observe.add_argument('--id', required=True, help='stable observation identifier')
+    recover = commands.add_parser('verify-recovery', help='require a passing journey on the expected deployment')
+    recover.add_argument('journey')
+    recover.add_argument('--revision', required=True, help='full Git revision expected in the environment')
+    recover.add_argument('--id', required=True, help='stable observation identifier')
+    commands.add_parser('journey-status', help='show incident and recovery history').add_argument('journey')
     args = parser.parse_args()
     session = args.session or (os.environ.get('CODEX_THREAD_ID') if args.codex else None)
     try:
-        if args.verb in {'daemon', 'enqueue', 'daemon-status'}:
-            from daemon import enqueue_event, serve_daemon, status
+        if args.verb in {'observe', 'verify-recovery', 'journey-status'}:
+            import feedback
+            project = args.project.resolve(strict=True)
+            if args.verb == 'journey-status':
+                print(json.dumps(feedback.status(project, args.journey), indent=2))
+                return 0
+            answer, code = feedback.process(project, args.journey, args.id, getattr(args, 'revision', None))
+            print(json.dumps(answer))
+            return code
+        if args.verb in {'daemon', 'enqueue', 'daemon-status', 'improve'}:
+            from daemon import enqueue_event, improve, serve_daemon, status
             project = args.project.resolve(strict=True)
             if args.verb == 'enqueue':
                 print(json.dumps(enqueue_event(project, args.topic, args.id)))
@@ -308,6 +328,10 @@ def main():
             if args.verb == 'daemon-status':
                 print(json.dumps(status(project), indent=2))
                 return 0
+            if args.verb == 'improve':
+                receipt = improve(project, args.topic, args.id)
+                print(json.dumps(receipt))
+                return receipt['exit']
             return serve_daemon(project, args)
         if args.verb in {'event', 'watch'}:
             from monitor import run_event, watch_files

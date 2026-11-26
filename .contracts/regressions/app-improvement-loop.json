@@ -1,0 +1,9 @@
+{
+  "claim": "App improvements build selected milestones and verify required earlier behaviors before publishing scoped patches",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_feedback.FeedbackTest.test_improve_builds_two_app_milestones_and_preserves_the_first"
+  ]
+}

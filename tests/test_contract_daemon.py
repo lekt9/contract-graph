@@ -134,8 +134,15 @@ class ContractDaemonTest(unittest.TestCase):
         self.assertIn('+good', (self.project / record['patch']).read_text())
         self.assertNotIn('codedb.snapshot', (self.project / record['patch']).read_text())
         self.assertEqual((self.project / 'source').read_text(), 'bad')
-        self.fake_codex('assert \'"delivery": "first"\' in prompt\nPath("source").write_text("good")')
+        self.fake_codex('assert \'"delivery": "first"\' in prompt and "+good" in prompt\n'
+                        'Path("source").write_text("good")')
         self.run_cli('enqueue', 'file.changed', '--id', 'second')
+        self.run_cli('daemon', '--once', '--repair')
+        self.assertEqual(self.deliveries()[-1]['repairs']['source']['exit'], 0)
+        (self.project / record['patch']).write_text('modified artifact marker')
+        self.fake_codex('assert "modified artifact marker" not in prompt and "+good" in prompt\n'
+                        'Path("source").write_text("good")')
+        self.run_cli('enqueue', 'file.changed', '--id', 'third')
         self.run_cli('daemon', '--once', '--repair')
         self.assertEqual(self.deliveries()[-1]['repairs']['source']['exit'], 0)
 

@@ -7,7 +7,7 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -56,18 +56,56 @@ def directory(project):
     return path
 
 
-def enqueue_event(project, topic, delivery):
+def delivery_path(project, topic, delivery):
+    key = hashlib.sha256(f'{topic}\0{delivery}'.encode()).hexdigest()
+    return directory(project) / f'{key}.json'
+
+
+def committed_subscription(project, revision, topic, target):
+    # Use the queued commit's entire registry so retired definitions cannot activate a delivery.
+    with TemporaryDirectory(prefix='contract-registry-') as snapshot:
+        root = Path(snapshot)
+        registry = root / '.contracts/regressions'
+        registry.mkdir(parents=True)
+        paths = git(project, 'ls-tree', '-r', '-z', '--name-only', revision, '--', '.contracts/regressions/')
+        for path in os.fsdecode(paths).split('\0'):
+            item = PurePosixPath(path)
+            if item.parent.as_posix() == '.contracts/regressions' and item.suffix == '.json':
+                (registry / item.name).write_bytes(git(project, 'show', f'{revision}:{path}'))
+        contracts = regressions.load(root)
+        selected = affected_checks(contracts, [name for name, contract in contracts.items() if topic in contract.on])
+        if not selected or (target is not None and not any(item.name == target and topic in item.on for item in selected)):
+            raise ValueError(f'No matching active contract subscribes to {topic} at {revision}')
+
+
+def enqueue_event(project, topic, delivery, *, revision=None, target=None, milestone=False):
     if not regressions.EVENT_PATTERN.fullmatch(topic) or not DELIVERY_ID.fullmatch(delivery):
         raise ValueError('Expected an event topic and a stable delivery ID')
     if Path(os.fsdecode(git(project, 'rev-parse', '--show-toplevel').rstrip(b'\n'))).resolve() != project:
         raise ValueError('Daemon deliveries must be queued from the root of a Git checkout')
     with monitor_lock(project, 'daemon-queue'):
-        key = hashlib.sha256(f'{topic}\0{delivery}'.encode()).hexdigest()
-        path = directory(project) / f'{key}.json'
+        path = delivery_path(project, topic, delivery)
         if existing := read_state(path):
+            if revision is not None and existing['revision'] != revision:
+                raise ValueError('Delivery ID already refers to a different Git revision')
+            if target is not None and existing.get('target') != target:
+                raise ValueError('Delivery ID already refers to different contracts')
+            if bool(existing.get('milestone')) != milestone:
+                raise ValueError('Delivery ID already refers to a different execution mode')
             return existing
-        receipt = {'topic': topic, 'delivery': delivery, 'revision': head(project),
+        if revision is not None:
+            resolved = git(project, 'rev-parse', '--verify', f'{revision}^{{commit}}').decode().strip()
+            if resolved != revision:
+                raise ValueError('Expected the full Git revision of the deployed commit')
+        revision = revision or head(project)
+        if target is not None or milestone:
+            committed_subscription(project, revision, topic, target)
+        receipt = {'topic': topic, 'delivery': delivery, 'revision': revision,
                    'state': 'queued', 'queued': now(), 'results': {}, 'repairs': {}}
+        if target is not None:
+            receipt['target'] = target
+        if milestone:
+            receipt['milestone'] = True
         write_state(path, receipt)
         return receipt
 
@@ -134,12 +172,25 @@ def repair_prompt(contract, selection, results, history):
 def prior_repairs(project, contract):
     signature = regressions.definition_digest(contract)
     history = []
-    for _, record in reversed(receipts(project)):
+    for receipt_path, record in reversed(receipts(project)):
         repair = record.get('repairs', {}).get(contract.name)
         if (record.get('exit') == 0 and record.get('patch') and repair
                 and repair.get('definition') == signature and repair.get('changed')):
-            history.append({'delivery': record['delivery'], 'revision': record['revision'],
-                            'changed': repair['changed'], 'patch': record['patch']})
+            precedent = {'delivery': record['delivery'], 'revision': record['revision'],
+                         'changed': repair['changed']}
+            artifact = receipt_path.with_suffix('.patch')
+            changed = {name for attempt in record['repairs'].values() for name in attempt.get('changed', [])}
+            if (record.get('patch_sha256') and not artifact.is_symlink()
+                    and artifact.is_file() and record['patch'] == str(artifact.relative_to(project))
+                    and all(any(fnmatchcase(name, pattern) for pattern in contract.repair_paths) for name in changed)):
+                try:
+                    patch = artifact.read_bytes()
+                except OSError:
+                    patch = b''
+                if hashlib.sha256(patch).hexdigest() == record['patch_sha256']:
+                    precedent['patch_excerpt'] = patch[:2400].decode(errors='replace')
+                    precedent['excerpt_truncated'] = len(patch) > 2400
+            history.append(precedent)
             if len(history) == 2:
                 break
     return history
@@ -187,15 +238,35 @@ def verify_patch(project, selection, receipt, patch, scratch, lock):
         git(project, 'worktree', 'remove', '--force', str(scratch))
 
 
-def process(project, path, receipt, allow_repair):
-    candidate_dir = path.with_suffix('.worktree')
-    verify_dir = path.with_suffix('.verify')
-    # Worker inherits the lock. After a crash the next daemon waits for the old worker to exit.
+def delivery_lease(path):
     lease = path.with_suffix('.lease')
     if lease.is_symlink():
         raise ValueError('Daemon lease path is a symlink')
-    with lease.open('a') as lock:
+    return lease.open('a')
+
+
+def cancel_queued(project, topic, delivery):
+    path = delivery_path(project, topic, delivery)
+    with delivery_lease(path) as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        receipt = read_state(path)
+        if receipt.get('state') == 'queued':
+            receipt.update(state='completed', exit=0, finished=now(), cancelled='journey recovered')
+            write_state(path, receipt)
+
+
+def process(project, path, allow_repair):
+    candidate_dir = path.with_suffix('.worktree')
+    verify_dir = path.with_suffix('.verify')
+    # Worker inherits the lock. After a crash the next daemon waits for the old worker to exit.
+    with delivery_lease(path) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        receipt = read_state(path)
+        if receipt['state'] == 'completed':
+            return receipt['exit']
         return process_locked(project, path, receipt, candidate_dir, verify_dir, lock, allow_repair)
 
 
@@ -207,7 +278,11 @@ def process_locked(project, path, receipt, candidate_dir, verify_dir, lock, allo
             git(project, 'worktree', 'remove', '--force', str(verify_dir))
         candidate = candidate_at(project, candidate_dir, receipt['revision'])
         contracts = regressions.load(candidate)
-        selection = affected_checks(contracts, [c.name for c in contracts.values() if receipt['topic'] in c.on])
+        target = receipt.get('target')
+        seeds = [c.name for c in contracts.values()
+                 if receipt['topic'] in c.on and (target is None or c.name == target)]
+        selection = (regressions.order(contracts, seeds) if receipt.get('milestone')
+                     else affected_checks(contracts, seeds))
         receipt['selection'] = [contract.name for contract in selection]
         if active := receipt.get('active_repair'):
             finish_repair(candidate, contracts[active['name']], receipt, {'state': 'interrupted'})
@@ -241,6 +316,7 @@ def process_locked(project, path, receipt, candidate_dir, verify_dir, lock, allo
                     artifact = path.with_suffix('.patch')
                     artifact.write_bytes(patch)
                     receipt['patch'] = str(artifact.relative_to(project))
+                    receipt['patch_sha256'] = hashlib.sha256(patch).hexdigest()
         receipt['exit'] = int(any(result['status'] != 'PASS' for result in verdict.values()))
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         receipt.update(error=str(error), exit=2)
@@ -252,6 +328,16 @@ def process_locked(project, path, receipt, candidate_dir, verify_dir, lock, allo
         except (OSError, ValueError, subprocess.TimeoutExpired) as error:
             print(f'Could not remove completed candidate {candidate_dir}: {error}', file=sys.stderr, flush=True)
     return receipt['exit']
+
+
+def improve(project, topic, delivery):
+    enqueue_event(project, topic, delivery, milestone=True)
+    path = delivery_path(project, topic, delivery)
+    with monitor_lock(project, 'daemon', exclusive=True):
+        receipt = read_state(path)
+        if receipt['state'] != 'completed':
+            process(project, path, allow_repair=True)
+        return read_state(path)
 
 
 def serve_daemon(project, args):
@@ -269,7 +355,7 @@ def serve_daemon(project, args):
                     previous = revision
                 for path, receipt in receipts(project):
                     if receipt['state'] != 'completed':
-                        result = max(result, process(project, path, receipt, args.repair))
+                        result = max(result, process(project, path, args.repair))
                 if args.once:
                     return result
                 time.sleep(args.interval)
