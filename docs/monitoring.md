@@ -68,6 +68,8 @@ python3 plugins/drive-contract/scripts/demo-unbrowse.py --source ~/work/unbrowse
 
 The demo copies the generator, manifest and generated files from the specified Git revision. It injects SDK drift in that scratch project, checks and applies a verified generator patch there, then changes the manifest to exercise the review decision. It also redelivers an event to show deduplication. The scratch project and evidence paths are printed for inspection.
 
+Add `--with-codex` to try the repair memory. The demo asks Codex to fix the drift once, restores the same failure, and verifies that recall repairs it with zero additional model calls.
+
 ## Resume an interrupted repair
 
 Stop the monitor with Ctrl+C or SIGTERM. Redeliver the original topic and delivery ID with `--repair` to resume the job. Codex resumes from the saved worktree edits. A deterministic command restarts from the pinned snapshot. If the worker already returned, the runner continues with the saved candidate and verification stage. The job allows up to three worker starts.

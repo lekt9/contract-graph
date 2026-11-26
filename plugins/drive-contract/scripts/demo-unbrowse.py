@@ -31,7 +31,7 @@ def write_json(path, data):
     path.write_text(json.dumps(data, indent=2) + '\n')
 
 
-def run(project, source, revision):
+def run(project, source, revision, *, with_codex):
     def git(*argv):
         return subprocess.check_output(['git', '-C', str(project), *argv])
 
@@ -64,13 +64,16 @@ def run(project, source, revision):
                  f'sys.exit(hashlib.sha256(Path({MANIFEST!r}).read_bytes()).hexdigest() != {frozen!r})'],
         'verifier_inputs': [], 'inputs': [MANIFEST], 'on': ['sdk.changed'], 'repair': 'review',
     })
-    write_json(definitions / 'sdk-generated.json', {
+    sdk_definition = {
         'claim': 'The generated bindings agree with the approved API manifest',
         'test': [sys.executable, GENERATOR, '--check'],
         'verifier_inputs': [GENERATOR, *GENERATOR_INPUTS],
         'inputs': list(SAMPLE), 'uses_evidence_from': ['manifest-review'],
         'on': ['sdk.changed'], 'repair': [sys.executable, GENERATOR],
-    })
+    }
+    sdk_path = definitions / 'sdk-generated.json'
+    write_json(sdk_path, sdk_definition)
+    (project / '.gitignore').write_text('.contract-runs/\n')
     git('init', '-q')
     git('add', '.')
     git('-c', 'user.name=Contract Graph demo', '-c', 'user.email=contract-graph@localhost',
@@ -103,9 +106,31 @@ def run(project, source, revision):
     git('restore', '--', MANIFEST)
     cli('check')
 
+    result = {'revision': revision, 'verified_repair': str(repair_path),
+              'review_required': str(review_path), 'model_calls': 0}
+    if with_codex:
+        sdk_definition['repair'] = 'recall'
+        write_json(sdk_path, sdk_definition)
+        (project / 'AGENTS.md').write_text(
+            f'This is a scratch SDK generation fixture. Repair generated-file drift with python3 {GENERATOR}.\n'
+        )
+        for delivery, method, model_calls in [('first-model-repair', 'agent', 1),
+                                               ('same-failure', 'recall', 0)]:
+            generated.write_bytes(drift)
+            path, receipt = event(delivery, 0)
+            outcome = receipt['repair']
+            if (outcome['state'] != 'verified' or outcome['method'] != method
+                    or outcome.get('model_calls', 0) != model_calls or generated.read_bytes() != drift):
+                raise SystemExit(f'Expected verified {method} repair after {model_calls} model calls: {path}')
+            git('apply', outcome['patch'])
+            if generated.read_bytes() != original:
+                raise SystemExit(f'The {method} patch did not restore the generated binding: {path}')
+            cli('check')
+            result[method] = str(path)
+            result['model_calls'] += model_calls
+
     summary = project / 'demo-result.json'
-    write_json(summary, {'revision': revision, 'verified_repair': str(repair_path),
-                         'review_required': str(review_path), 'model_calls': 0})
+    write_json(summary, result)
     print(f'Demo passed. Evidence {summary}', flush=True)
 
 
@@ -113,9 +138,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=Path.home() / 'work' / 'unbrowse-core')
     parser.add_argument('--revision', default='origin/staging')
+    parser.add_argument('--with-codex', action='store_true',
+                        help='also verify a Codex repair and recall it on exact recurrence')
     args = parser.parse_args()
     project = Path(mkdtemp(prefix='contract-unbrowse-sdk-')).resolve()
-    run(project, args.source.resolve(), args.revision)
+    run(project, args.source.resolve(), args.revision, with_codex=args.with_codex)
 
 
 if __name__ == '__main__':
