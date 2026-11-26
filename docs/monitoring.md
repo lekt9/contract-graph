@@ -64,3 +64,22 @@ Declare `repair_paths` in a contract or add repeatable `--repair-path` options t
 The daemon repairs in a detached worktree. It applies the resulting patch to another clean worktree and runs the selected graph again before publishing a patch. The source checkout stays available for the owner's work. Inspect the receipt and patch under `.contract-runs/daemon/`. The receipt records the pinned revision, check verdicts, changed paths, and any reported model usage. Review and apply a verified patch using your normal change process.
 
 The existing `event` and `watch` commands remain available for immediate checks and file monitoring. Their receipts and in-place repair behavior stay the same.
+
+## Sponsor a GitHub PR batch
+
+Use an authenticated `gh` CLI. Pick the repository's delivery and post-merge check names. `Workflow/Job` distinguishes jobs with the same name. Repeat either flag to require multiple checks.
+
+```sh
+python3 "$runner" --project "$project" pr --batch release start \
+  --repo org/repo --base staging --delivery-check 'CI/Test' --merge-check 'Staging/Smoke'
+python3 "$runner" --project "$project" pr --batch release watch
+python3 "$runner" --project "$project" pr --batch release status
+```
+
+`start` freezes the current open PRs targeting the base. Repeat `--number` to choose specific PRs, including PRs that have already merged. The batch settles when each PR is verified on its merge commit, closed without merge, or explicitly handed off. Use `handoff <number> --owner <owner> --reason <reason>` to record that disposition locally. New head or base commits invalidate a handoff. A later `sync` refreshes a settled batch if any PR has reopened or changed.
+
+Each sponsor has delivery and independent-review contracts for the exact PR head. Unresolved review threads and change requests inhibit review. `--approvals` and repeated `--reviewer` arguments configure human approval. The default accepts one owner, member, or collaborator apart from the PR author. Missing, unreadable, or truncated required evidence cannot produce a passing gate. GitHub's own mergeability is also checked for PR readiness. Apply any additional repo policies before merging. The monitor records evidence and leaves GitHub mutations to a separate action.
+
+A merge starts a separate verification contract for the exact resulting SHA, including a squash merge by a human. The receipt retains the earlier delivery and review states. With `--dispatch`, the monitor durably queues `pr.changed`, `pr.review-blocked`, `pr.merged`, and `pr.disposed` transitions for the project daemon. Subscribe standing contracts through `on`. A worker receives the event snapshot in `CONTRACT_EVENT_JSON`, including the PR head and, when present, the exact merge-check SHA. This supports an independent local review worker or a post-merge witness with your own checked-in rules. Start `daemon --repair` only where those declarations authorize scoped patches. The control checkout supplies the contract code and runs separately from the PR revision named in the event.
+
+`status` reads the last observation without contacting GitHub. `sync` exits 1 when the batch still has work, and `watch` polls until it settles. On the live read path, discovery paginates the open PR list, and a PR with more than 100 checks, reviews, or threads waits for evidence rather than receiving a partial green verdict.

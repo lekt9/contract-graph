@@ -52,6 +52,7 @@ Contract Graph verifies itself with `make check`. Its standing contracts include
 | `enqueue schema.published --id delivery-42` | Pin the current commit and queue a durable delivery |
 | `daemon --repair` | Run scoped Codex repair workers and verify their patches in fresh worktrees |
 | `daemon-status` | Read persisted evidence, repair paths, and patch locations for each delivery |
+| `pr --batch release watch` | Follow a batch of sponsored PRs through review, handoff, or verified merge |
 | `view --open` | Open the live graph and task list in a local browser tab |
 
 Use `--repair` on `watch` or `event` to enable Codex repair dispatch. An event run includes matching contracts, their downstream dependents, and the prerequisites needed to run that selection. A failing prerequisite blocks its dependents. The runner records the initial check and, when a repair is attempted, the fresh recheck.

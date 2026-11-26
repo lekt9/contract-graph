@@ -307,9 +307,13 @@ def main():
     recover.add_argument('--revision', required=True, help='full Git revision expected in the environment')
     recover.add_argument('--id', required=True, help='stable observation identifier')
     commands.add_parser('journey-status', help='show incident and recovery history').add_argument('journey')
+    from pr_lifecycle import add_commands, run as run_pr
+    add_commands(commands.add_parser('pr', help='sponsor and reconcile a batch of GitHub pull requests'))
     args = parser.parse_args()
     session = args.session or (os.environ.get('CODEX_THREAD_ID') if args.codex else None)
     try:
+        if args.verb == 'pr':
+            return run_pr(args.project.resolve(strict=True), args)
         if args.verb in {'observe', 'verify-recovery', 'journey-status'}:
             import feedback
             project = args.project.resolve(strict=True)

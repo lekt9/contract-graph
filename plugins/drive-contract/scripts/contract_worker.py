@@ -9,18 +9,21 @@ import sys
 import tempfile
 
 
-def check_environment(evidence):
+def check_environment(evidence, context=None):
     env = dict(os.environ)
     env.pop('CONTRACT_EVIDENCE_JSON', None)
     if evidence:
         env['CONTRACT_EVIDENCE_JSON'] = json.dumps(evidence)
+    env.pop('CONTRACT_EVENT_JSON', None)
+    if context is not None:
+        env['CONTRACT_EVENT_JSON'] = json.dumps(context)
     return env
 
 
-def run_check(argv, project, evidence=None, *, timeout=120, echo=False):
+def run_check(argv, project, evidence=None, context=None, *, timeout=120, echo=False):
     with tempfile.TemporaryFile() as output:
         try:
-            result = subprocess.run(argv, cwd=project, env=check_environment(evidence), stdin=subprocess.DEVNULL,
+            result = subprocess.run(argv, cwd=project, env=check_environment(evidence, context), stdin=subprocess.DEVNULL,
                                     stdout=output, stderr=subprocess.STDOUT, timeout=timeout, check=False)
             code = result.returncode
         except subprocess.TimeoutExpired:
@@ -69,7 +72,7 @@ def main():
     request = json.load(sys.stdin)
     project = Path.cwd()
     if request['operation'] == 'check':
-        result = run_check(request['test'], project, request.get('evidence'))
+        result = run_check(request['test'], project, request.get('evidence'), request.get('context'))
     elif request['operation'] == 'repair':
         result = run_codex(project, request['prompt'])
     else:
