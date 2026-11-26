@@ -8,11 +8,14 @@ import sys
 import tempfile
 
 
-def run_check(argv, project, evidence=None):
+def run_check(argv, project, evidence=None, context=None):
     env = dict(os.environ)
     env.pop('CONTRACT_EVIDENCE_JSON', None)
     if evidence:
         env['CONTRACT_EVIDENCE_JSON'] = json.dumps(evidence)
+    env.pop('CONTRACT_EVENT_JSON', None)
+    if context is not None:
+        env['CONTRACT_EVENT_JSON'] = json.dumps(context)
     with tempfile.TemporaryFile() as output:
         try:
             result = subprocess.run(argv, cwd=project, env=env, stdin=subprocess.DEVNULL, stdout=output,
@@ -60,7 +63,7 @@ def main():
     request = json.load(sys.stdin)
     project = Path.cwd()
     if request['operation'] == 'check':
-        result = run_check(request['test'], project, request.get('evidence'))
+        result = run_check(request['test'], project, request.get('evidence'), request.get('context'))
     elif request['operation'] == 'repair':
         result = run_codex(project, request['prompt'])
     else:

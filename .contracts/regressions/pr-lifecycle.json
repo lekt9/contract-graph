@@ -1,0 +1,13 @@
+{
+  "claim": "A PR sponsor reconciles independent review and verifies human merges on the exact merge SHA",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-p",
+    "test_pr_lifecycle.py"
+  ]
+}

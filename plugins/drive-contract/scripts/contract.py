@@ -203,9 +203,13 @@ def main():
     enqueue.add_argument('topic')
     enqueue.add_argument('--id', required=True, help='stable delivery identifier')
     commands.add_parser('daemon-status', help='show persisted daemon deliveries as JSON')
+    from pr_lifecycle import add_commands, run as run_pr
+    add_commands(commands.add_parser('pr', help='sponsor and reconcile a batch of GitHub pull requests'))
     args = parser.parse_args()
     session = args.session or (os.environ.get('CODEX_THREAD_ID') if args.codex else None)
     try:
+        if args.verb == 'pr':
+            return run_pr(args.project.resolve(strict=True), args)
         if args.verb in {'daemon', 'enqueue', 'daemon-status'}:
             from daemon import enqueue_event, serve_daemon, status
             project = args.project.resolve(strict=True)
