@@ -41,26 +41,30 @@ class ContractMonitor(unittest.TestCase):
                 (self.project / '.contract-runs' / 'events').glob('*.json')]
 
     def test_event_fires_dependents_and_repair_wakes_once_until_recovery(self):
-        self.declare('schema', on=['schema.updated'],
+        self.declare('schema', on=['schema.updated'], verifier_inputs=[],
                      test=[sys.executable, '-c', 'from pathlib import Path; assert Path("schema.txt").read_text() == "ok"'])
-        self.declare('client', uses_evidence_from=['schema'], requires=['support'])
-        self.declare('support')
+        self.declare('client', uses_evidence_from=['schema'], requires=['support'], verifier_inputs=[])
+        self.declare('support', verifier_inputs=[])
         self.declare('unrelated')
         source = self.project / 'schema.txt'
         source.write_text('broken')
-        log = self.project / 'agent-log'
+        log = self.project / '.contract-runs' / 'agent-log'
         launcher = self.project / 'codex'
         launcher.write_text(
             f'#!{sys.executable}\n'
             'import json, os, sys\n'
             'from pathlib import Path\n'
             'assert "CODEX_THREAD_ID" not in os.environ\n'
-            'with Path("agent-log").open("a") as log:\n'
+            f'with Path({str(log)!r}).open("a") as log:\n'
             '    print(json.dumps({"argv": sys.argv[1:], "prompt": sys.stdin.read()}), file=log)\n'
             'if Path("repair-now").exists():\n'
             '    Path("schema.txt").write_text("ok")\n'
         )
         launcher.chmod(0o700)
+        subprocess.run(['git', 'init', '-q'], cwd=self.project, check=True)
+        subprocess.run(['git', 'add', '.'], cwd=self.project, check=True)
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        'commit', '-qm', 'fixture'], cwd=self.project, check=True)
 
         first = self.run_cli('event', 'schema.updated', '--id', 'delivery-1', '--repair', expected=1)
         self.assertIn('FAIL schema', first)
@@ -77,17 +81,20 @@ class ContractMonitor(unittest.TestCase):
         source.write_text('broken again')
         (self.project / 'repair-now').touch()
         self.run_cli('event', 'schema.updated', '--id', 'delivery-3', '--repair')
-        self.assertEqual(source.read_text(), 'ok')
+        self.assertEqual(source.read_text(), 'broken again')
         requests = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual(len(requests), 2)
+        receipts = {receipt['delivery']: receipt for receipt in self.receipts()}
         self.assertEqual(requests[0]['argv'],
                          ['--ask-for-approval', 'never', 'exec', '--sandbox', 'workspace-write',
-                          '--cd', str(self.project), '-'])
+                          '--cd', receipts['delivery-1']['repair']['worktree'], '-'])
         self.assertIn('check schema', requests[0]['prompt'])
-        receipts = {receipt['delivery']: receipt for receipt in self.receipts()}
         self.assertEqual(len(receipts), 3)
         self.assertEqual(receipts['delivery-2']['repair']['state'], 'already-attempted')
         self.assertEqual(receipts['delivery-3']['recheck'], {'schema': 'PASS', 'support': 'PASS', 'client': 'PASS'})
+        self.assertEqual(receipts['delivery-3']['repair']['state'], 'verified')
+        self.run_cli('event', 'schema.updated', '--id', 'delivery-4', '--repair', expected=1)
+        self.assertEqual(len(log.read_text().splitlines()), 2)
 
     def test_watch_checks_changed_inputs_and_leaves_other_contracts_alone(self):
         self.declare('model', inputs=['model.txt'],

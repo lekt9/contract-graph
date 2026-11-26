@@ -153,6 +153,11 @@ def main():
     declare.add_argument('--uses-evidence-from', action='append', default=[],
                          help='prerequisite whose evidence this contract consumes')
     declare.add_argument('--input', action='append', default=[], help='project-relative file or glob')
+    verifier = declare.add_mutually_exclusive_group()
+    verifier.add_argument('--verifier-input', action='append', dest='verifier_inputs',
+                          help='project-relative verifier file or glob protected during repair')
+    verifier.add_argument('--inline-verifier', action='store_const', const=[], dest='verifier_inputs',
+                          help='the test command contains the entire verifier')
     declare.add_argument('--cache', action='store_true', help='allow reuse for deterministic checks')
     declare.add_argument('--on', action='append', default=[], help='event topic that rechecks this contract')
     witness = declare.add_mutually_exclusive_group(required=True)
@@ -190,10 +195,10 @@ def main():
     event = commands.add_parser('event', help='recheck contracts subscribed to an event')
     event.add_argument('topic')
     event.add_argument('--id', help='upstream delivery identifier for deduplication')
-    event.add_argument('--repair', action='store_true', help='start Codex on a new failure')
+    event.add_argument('--repair', action='store_true', help='propose an isolated, independently verified Codex repair')
     watch = commands.add_parser('watch', help='recheck contracts when their declared inputs change')
     watch.add_argument('--interval', type=float, default=1.0, help='poll interval in seconds')
-    watch.add_argument('--repair', action='store_true', help='start Codex on a new failure')
+    watch.add_argument('--repair', action='store_true', help='propose an isolated, independently verified Codex repair')
     args = parser.parse_args()
     session = args.session or (os.environ.get('CODEX_THREAD_ID') if args.codex else None)
     try:
@@ -213,6 +218,8 @@ def main():
         run = Run(args.project, session, codex=args.codex)
         os.chdir(run.project)
         return run_command(run, args)
+    except KeyboardInterrupt:
+        return 130
     except (OSError, ValueError) as error:
         print(f'Input or runtime error: {error}', file=sys.stderr)
         return 2
@@ -225,17 +232,21 @@ def archive_command(run, args):
         if args.test is not None:
             if not args.name:
                 raise ValueError('Give the standing regression a stable --name before --test')
-            declaration = regressions.validate_declaration(run.project, args.name, {
+            definition = {
                 'claim': args.claim, 'test': args.test, 'requires': args.requires,
                 'uses_evidence_from': args.uses_evidence_from, 'inputs': args.input,
                 'cache': args.cache, 'on': args.on,
-            })
+            }
+            if args.verifier_inputs is not None:
+                definition['verifier_inputs'] = args.verifier_inputs
+            declaration = regressions.validate_declaration(run.project, args.name, definition)
             action = standing_action(run, args.name)
         else:
             action = args.action
             if action != 'sequence' and not action.startswith('contract:'):
                 raise ValueError('Use --name and --test to declare a unit or behavioral regression')
-            if args.name or args.requires or args.uses_evidence_from or args.input or args.cache or args.on:
+            if (args.name or args.requires or args.uses_evidence_from or args.input or args.cache or args.on
+                    or args.verifier_inputs is not None):
                 raise ValueError('Standing test declaration flags require --test')
         command = ['declare', args.claim, '--action', action, '--no-drive']
         if args.parent:

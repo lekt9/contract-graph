@@ -1,6 +1,6 @@
 # Contract Graph
 
-Turn a guarantee into a check, connect it to the guarantees that depend on it, and recheck that part of the graph when something changes. The runner can wake Codex when a check fails and verify the repair afterward.
+Turn a guarantee into a check, connect it to the guarantees that depend on it, and recheck that part of the graph when something changes. The runner can wake Codex when a check fails and produce a verified patch.
 
 A contract is a JSON declaration next to a real test. An event is a reason to run it. The test result is the evidence.
 
@@ -8,14 +8,14 @@ A contract is a JSON declaration next to a real test. An event is a reason to ru
 flowchart LR
     E[File change or named event] --> A[Schema contract]
     A -->|Pass| B[Client contract]
-    A -->|Fail| C[Repair agent, if enabled]
-    C --> D[Fresh checks]
-    D --> A
+    A -->|Fail| C[Repair in an isolated worktree]
+    C --> D[Fresh checks with pinned verifiers]
+    D -->|Pass| P[Patch for review]
 ```
 
 ## Quick start
 
-Use Python 3.9 or later and Bash on a Unix-like system. Git enables affected-check caching. An installed Codex CLI is required for automatic repair.
+Use Python 3.9 or later and Bash on a Unix-like system. Git enables affected-check caching. Automatic repair requires Git and the Codex CLI.
 
 ```sh
 git clone git@github.com:lekt9/contract-graph.git
@@ -31,6 +31,7 @@ In a project, put one JSON file per standing contract in `.contracts/regressions
   "claim": "The published schema remains compatible with the client",
   "test": ["python3", "-m", "unittest", "tests.test_schema.SchemaTests.test_compatibility"],
   "inputs": ["api/schema.json", "tests/test_schema.py"],
+  "verifier_inputs": ["tests/test_schema.py"],
   "on": ["schema.published"]
 }
 ```
@@ -47,11 +48,11 @@ Invoke the runner with `--project /path/to/project` before the command when work
 | `event schema.published --id delivery-42` | Deliver a named event and deduplicate retries with the same ID |
 | `view --open` | Open the live graph and task list in a local browser tab |
 
-Use `--repair` on `watch` or `event` to enable Codex repair dispatch. An event run includes matching contracts, their downstream dependents, and the prerequisites needed to run that selection. A failing prerequisite blocks its dependents. The runner records the initial check and, when a repair is attempted, the fresh recheck.
+Use `--repair` on `watch` or `event` to enable Codex repair dispatch. An event run includes matching contracts, their downstream dependents, and the prerequisites needed to run that selection. A failing prerequisite blocks its dependents. The runner pins the selected verifiers and publishes a patch only after a fresh independent recheck passes. Redeliver the same event ID to resume interrupted work.
 
 ## How it connects to an agent
 
-The Codex plugin integrates with Codex through skills and session hooks. The optional terminal footer reflects contract progress inside Codex. The Contract Graph runner owns the checks and their evidence. A file watcher or external event producer can trigger checks while Codex is closed. With repair enabled, the runner starts a Codex session for a failed check and verifies the result after that session returns.
+The Codex plugin integrates with Codex through skills and session hooks. The optional terminal footer reflects contract progress inside Codex. The Contract Graph runner owns the checks and their evidence. A file watcher or external event producer can trigger checks while Codex is closed. With repair enabled, the runner starts Codex in a detached repair worktree. The original checkout stays available for your work while the runner prepares a patch for review.
 
 An event subscription is the **receptor** in the neuron analogy. It matches a signal such as `schema.published` and selects the contracts to check. Dependency edges determine which checks can run next. A failure can wake an agent. A passing check can finish without a model call.
 

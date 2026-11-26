@@ -15,8 +15,9 @@ The filename under `.contracts/regressions/` is the contract name. Use lowercase
 | `inputs` | Project-relative files or globs for file watching and optional caching |
 | `cache` | Set to `true` to reuse passing results for a deterministic check with declared inputs |
 | `on` | Named topics that initiate an event check |
+| `verifier_inputs` | Project-relative test files, fixtures, and configuration pinned during repair. An empty array declares an inline verifier |
 
-Use `declare "<claim>" --name <name>` to add a standing definition to a session. Repeat `--requires`, `--uses-evidence-from`, `--input` or `--on` as needed. Put them and optional `--cache` before `--test <runner> <args>`. Check in the test and its definition together.
+Use `declare "<claim>" --name <name>` to add a standing definition to a session. Repeat `--requires`, `--uses-evidence-from`, `--input` or `--on` as needed. For isolated repair, repeat `--verifier-input` for each test, fixture or config path, or use `--inline-verifier` for a test contained entirely in the command. Put declaration flags before `--test <runner> <args>`. Check in the test and its definition together.
 
 `graph [name ...]` lists prerequisites, evidence consumers, and event registrations. The runner rejects missing dependencies and cycles. `remove <name>` removes a declaration when the requirement is retired. Update its dependents in the same change.
 

@@ -13,6 +13,7 @@ import shlex
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
+from typing import Optional
 
 
 WITNESS_PREFIX = 'DRIVE_CONTRACT_REGRESSION='
@@ -31,6 +32,7 @@ class Contract:
     inputs: tuple = ()
     cache: bool = False
     on: tuple = ()
+    verifier_inputs: Optional[tuple] = None
 
     @property
     def prerequisites(self):
@@ -41,6 +43,8 @@ class Contract:
         for key in ('requires', 'uses_evidence_from', 'inputs', 'cache', 'on'):
             if value := getattr(self, key):
                 data[key] = value
+        if self.verifier_inputs is not None:
+            data['verifier_inputs'] = self.verifier_inputs
         return data
 
 
@@ -71,7 +75,8 @@ def read_contract(project, path):
 
 
 def parse_contract(name, data):
-    if not isinstance(data, dict) or set(data) - {'claim', 'test', 'requires', 'uses_evidence_from', 'inputs', 'cache', 'on'}:
+    fields = {'claim', 'test', 'requires', 'uses_evidence_from', 'inputs', 'cache', 'on', 'verifier_inputs'}
+    if not isinstance(data, dict) or set(data) - fields:
         raise ValueError(f'{name} contains an invalid contract definition')
     claim = data.get('claim')
     test = data.get('test')
@@ -81,16 +86,19 @@ def parse_contract(name, data):
             or not all(isinstance(arg, str) and '\0' not in arg for arg in test)):
         raise ValueError(f'{name} must supply a test command as a nonempty argv array')
     values = {}
-    for key in ('requires', 'uses_evidence_from', 'inputs', 'on'):
+    for key in ('requires', 'uses_evidence_from', 'inputs', 'on', 'verifier_inputs'):
+        if key == 'verifier_inputs' and key not in data:
+            continue
         items = data.get(key, [])
         if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
             raise ValueError(f'{name} {key} must be an array of strings')
         values[key] = tuple(dict.fromkeys(items))
-    for pattern in values['inputs']:
-        path = PurePosixPath(pattern)
-        if (not path.parts or path.is_absolute() or '..' in path.parts or '\0' in pattern
-                or path.parts[0] in {'.git', '.contract-runs'}):
-            raise ValueError(f'{name} inputs must be project-relative files or globs: {pattern}')
+    for key in ('inputs', 'verifier_inputs'):
+        for pattern in values.get(key, ()):
+            path = PurePosixPath(pattern)
+            if (not path.parts or path.is_absolute() or '..' in path.parts or '\0' in pattern
+                    or path.parts[0] in {'.git', '.contract-runs'}):
+                raise ValueError(f'{name} {key} must be project-relative files or globs: {pattern}')
     cache = data.get('cache', False)
     if not isinstance(cache, bool) or (cache and not values['inputs']):
         raise ValueError(f'{name} cache must be a boolean and true requires declared inputs')
