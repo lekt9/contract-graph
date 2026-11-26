@@ -1,0 +1,13 @@
+{
+  "claim": "The daemon resumes durable contract work and independently verifies scoped candidate patches",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-p",
+    "test_contract_daemon.py"
+  ]
+}
