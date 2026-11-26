@@ -2,6 +2,21 @@
 
 Run `python3 plugins/drive-contract/scripts/contract.py --help` for command syntax. Global options such as `--project`, `--codex` and `--session` go before the subcommand.
 
+## Background commands
+
+| Command | Result |
+| --- | --- |
+| `enqueue <topic> --id <delivery-id>` | Persist a delivery pinned to the current Git revision. |
+| `daemon [--once] [--repair]` | Run queued checks and optionally produce verified repair patches. |
+| `daemon-status` | Read delivery receipts and patch locations. |
+| `pr --batch <name> <command>` | Track a GitHub PR batch. Use `start --dispatch` to queue lifecycle transitions for the daemon. |
+| `improve <topic> --id <delivery-id>` | Process an app milestone at the current commit and verify its patch if it changes files. |
+| `observe <journey> --id <observation-id>` | Run a configured deployed probe and queue work after confirmed failures. |
+| `verify-recovery <journey> --revision <full-git-sha> --id <observation-id>` | Close an open incident after a fresh pass on the expected deployment. |
+| `journey-status <journey>` | Inspect incident and recovery history. |
+
+See [daemon and PR setup](monitoring.md) and [app milestone and deployed probe setup](feedback.md).
+
 ## Standing definitions
 
 The filename under `.contracts/regressions/` is the contract name. Use lowercase letters and numbers, with hyphens or underscores between words.
@@ -15,6 +30,7 @@ The filename under `.contracts/regressions/` is the contract name. Use lowercase
 | `inputs` | Project-relative files or globs for file watching and optional caching |
 | `cache` | Set to `true` to reuse passing results for a deterministic check with declared inputs |
 | `on` | Named topics that initiate an event check |
+| `repair_paths` | Project-relative files or globs an isolated repair can change |
 | `scope` | Optional stable boundary for the guarantee, such as `checkout/digital` |
 | `sources` | Prompt, issue, or decision references |
 | `match_phrases` | Alternate descriptions of the same guarantee for prompt matching |

@@ -13,6 +13,18 @@ flowchart LR
     D --> A
 ```
 
+## Choose a workflow
+
+| Outcome | Entry point | Evidence |
+| --- | --- | --- |
+| Finish work in your current session | Use `$drive-contract:contract-drive` in Codex or `/drive-contract:drive` in Claude Code. Use `match` to find an existing guarantee and `wrap` / `resolve` to verify a group of required outcomes. | Standing check results and the session ledger. [Command reference](docs/reference.md) |
+| Recheck a guarantee in the background | Queue an event with `enqueue`, then run `daemon`. Enable `--repair` for contracts with declared repair paths. | A delivery receipt and, when a repair passes in a clean worktree, a patch for review. [Monitoring and repair](docs/monitoring.md#run-the-daemon) |
+| Follow PRs through review and merge | Start a batch with `pr --batch <name> start`, then `watch` or `sync`. Add `--dispatch` to send transitions to the daemon. | Delivery and review evidence for the PR head, then checks on the resulting merge commit. [PR batches](docs/monitoring.md#sponsor-a-github-pr-batch) |
+| Build an app milestone | Run `improve <topic> --id <delivery-id>` from the committed candidate with a milestone test and declared repair paths. | A receipt and, if changes were needed and verified, a patch to review and apply before starting the next milestone. [App milestones](docs/feedback.md#build-the-next-app-milestone) |
+| Confirm production recovery | Schedule `observe` with a deployed journey probe. Process the resulting repair delivery, deploy the reviewed change, then run `verify-recovery` with the expected Git revision. | A fresh passing probe on that exact deployment closes the incident. Inspect it with `journey-status`. [Deployed journeys](docs/feedback.md#observe-the-deployed-customer-journey) |
+
+The session agent works in the project checkout. Direct `event --repair` and `watch --repair` can also edit that checkout. The daemon runs checks and repairs in detached worktrees and saves verified patches under `.contract-runs/daemon/`. Applying a patch, merging a PR, and deploying a release each require a separate action.
+
 ## Quick start
 
 Use Python 3.9 or later and Bash on a Unix-like system. Git enables affected-check caching. An installed Codex CLI is required for automatic repair.
@@ -39,7 +51,7 @@ Invoke the runner with `--project /path/to/project` before the command when work
 
 Contract Graph verifies itself with `make check`. Its standing contracts include session completion, evidence references and conflicts, cache invalidation, and event-driven repair.
 
-| Command | What it does |
+| Common checks and inspection | What they do |
 | --- | --- |
 | `check` | Run the full graph with fresh tests |
 | `check schema-compatible` | Run one contract and its prerequisites |
@@ -47,12 +59,6 @@ Contract Graph verifies itself with `make check`. Its standing contracts include
 | `check --affected` | Reuse matching evidence where contracts opt in to caching |
 | `watch` | Watch declared input files and check the affected contracts when they change |
 | `event schema.published --id delivery-42` | Deliver a named event and deduplicate retries with the same ID |
-| `match "guest checkout"` | Find related contracts before adding or revising a guarantee |
-| `wrap "Verify release" --all-standing` | Verify the active contracts and close the parent when they pass |
-| `enqueue schema.published --id delivery-42` | Pin the current commit and queue a durable delivery |
-| `daemon --repair` | Run scoped Codex repair workers and verify their patches in fresh worktrees |
-| `daemon-status` | Read persisted evidence, repair paths, and patch locations for each delivery |
-| `pr --batch release watch` | Follow a batch of sponsored PRs through review, handoff, or verified merge |
 | `view --open` | Open the live graph and task list in a local browser tab |
 
 Use `--repair` on `watch` or `event` to enable Codex repair dispatch. An event run includes matching contracts, their downstream dependents, and the prerequisites needed to run that selection. A failing prerequisite blocks its dependents. The runner records the initial check and, when a repair is attempted, the fresh recheck.
