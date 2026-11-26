@@ -3,10 +3,11 @@
 
 import json
 import os
+from pathlib import Path
 import sys
 
 from drive_session import Run, SATISFIED, node, rows, wave_lines, next_step
-from regressions import definitions
+from regressions import definitions, load
 
 MAX_BLOCKS = 40
 MAX_STALLS = 2
@@ -29,6 +30,9 @@ def send(event, message, warning=None):
 
 def handle(event):
     name = event['hook_event_name']
+    if name == 'UserPromptSubmit':
+        prompt_context(event)
+        return
     if name not in {'PostToolUse', 'Stop'}:
         return
     if name == 'PostToolUse' and '/scripts/contract.py' not in event['tool_input'].get('command', ''):
@@ -61,11 +65,11 @@ def handle(event):
         if name == 'PostToolUse' and not signal:
             run.save(state)
             return
-        registered = {path.stem for path in definitions(run.project)}
+        registered = standing_names(run.project)
         next_id, fingerprint, removed = next_step(root, events, registered)
         if removed:
             run.state_file.unlink()
-            warning = f'Contract drive {root} disarmed after removal of {", ".join(removed)}.'
+            warning = f'Contract drive {root} disarmed after removal or supersession of {", ".join(removed)}.'
             if name == 'Stop':
                 regression_stop(run, event.get('stop_hook_active', False), warning=warning)
             else:
@@ -103,6 +107,31 @@ def handle(event):
         send(name, '\n'.join(instructions))
 
 
+def prompt_context(event):
+    prompt = event.get('prompt', '').strip()
+    if not prompt:
+        return
+    from embed_memory_index import memory_index_key
+    if not memory_index_key():
+        return
+    from semantic_intake import DEFAULT_MODEL, default_adapter, match
+    project = Path(event['cwd']).resolve()
+    matches = match(project, prompt[:8000], None, DEFAULT_MODEL, default_adapter(), 3, timeout=3)
+    candidates = [item['name'] for item in matches if item['similarity'] >= 0.50]
+    if candidates:
+        paths = ', '.join(f'.contracts/regressions/{name}.json' for name in candidates)
+        send('UserPromptSubmit', f'Two Hunters | Find: potentially relevant standing contracts: {paths}\n'
+             'Read these guarantees before editing and run the relevant checks when they apply.')
+
+
+def standing_names(project):
+    try:
+        return set(load(project))
+    except (OSError, ValueError):
+        # Let the CLI surface registry errors during the Stop check.
+        return {path.stem for path in definitions(project)}
+
+
 def check_regressions(run, continuation):
     if not definitions(run.project):
         return
@@ -111,7 +140,7 @@ def check_regressions(run, continuation):
 
 
 def regression_stop(run, continuation, warning=None):
-    names = {path.stem for path in definitions(run.project)}
+    names = standing_names(run.project)
     if not names:
         send('Stop', None, warning)
         return
@@ -130,13 +159,13 @@ def regression_stop(run, continuation, warning=None):
     attempts = state.get('attempts', 0)
     stalls = 0 if results else state.get('stalls', -1) + 1
     if attempts >= MAX_BLOCKS or stalls >= MAX_STALLS:
-        send('Stop', None, 'Contract regression check did not settle. Inspect the last check output.')
+        send('Stop', None, 'Two Hunters | Verify: contract regression check did not settle. Inspect the last check output.')
         return
     run.save({'attempts': attempts + 1, 'stalls': stalls}, run.regression_file)
-    instructions = ['Run the project contract checks:', run.command('check', '--affected')]
+    instructions = ['Two Hunters | Verify: run the project contract checks:', run.command('check', '--affected')]
     if failures:
         instructions = [
-            'Repair these failing contracts in the implementation:',
+            'Two Hunters | Verify: repair these failing contracts in the implementation:',
             *failures,
             'Keep the declared tests and run the project contract checks again:',
             run.command('check', '--affected'),

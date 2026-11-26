@@ -39,10 +39,13 @@ class ContractRegressions(unittest.TestCase):
         self.assertEqual(outcome.returncode, 0, outcome.stdout + outcome.stderr)
         return outcome.stdout
 
-    def declare(self):
-        output = self.successful('declare', 'The project emits the expected result',
-                                 '--name', 'expected-result', '--test', f'./{self.test.name}')
+    def declare_contract(self, claim, *args):
+        output = self.successful('declare', claim, *args)
         return re.search(r'declared: ([a-f0-9]{8})', output).group(1)
+
+    def declare(self):
+        return self.declare_contract('The project emits the expected result',
+                                     '--name', 'expected-result', '--test', f'./{self.test.name}')
 
     def define(self, name, test, requires=()):
         path = self.project / '.contracts/regressions' / f'{name}.json'
@@ -90,6 +93,7 @@ class ContractRegressions(unittest.TestCase):
 
         prompt = self.stop()
         self.assertEqual(prompt['decision'], 'block')
+        self.assertIn('Two Hunters | Verify', prompt['reason'])
         self.assertIn('check', prompt['reason'])
         # A hook can prompt the agent to check. It must never run project code itself.
         self.assertIn('check', self.stop(continuation=True)['reason'])
@@ -164,6 +168,62 @@ class ContractRegressions(unittest.TestCase):
         self.assertEqual(cycle.returncode, 2)
         self.assertIn('a -> b -> a', cycle.stderr)
         self.assertEqual(cycle.stdout, '')
+
+    def test_sequence_closes_only_after_held_and_failed_children_pass(self):
+        root = self.declare_contract('Checkout and confirmation pass', '--action', 'sequence')
+        checkout = self.declare_contract('Checkout is available', '--name', 'checkout',
+                                         '--parent', root, '--test', f'./{self.test.name}')
+        confirmation = self.declare_contract('Checkout produces a confirmation', '--name', 'confirmation',
+                                             '--parent', root, '--requires', 'checkout',
+                                             '--test', f'./{self.test.name}')
+        self.successful('arm', root)
+        self.successful('hold', confirmation, '--blocked-by', checkout, '--reason', 'Checkout must pass first')
+        self.successful('corroborate', checkout, confirmation)
+        self.assertIn(f'Next ready contract is {checkout}', self.stop()['reason'])
+
+        early = self.cli('mark', confirmation, '--proof', 'Attempt before checkout passes')
+        self.assertEqual(early.returncode, 2, early.stdout + early.stderr)
+        self.assertIn('still held', early.stderr)
+        early_root = self.cli('iterate', root)
+        self.assertEqual(early_root.returncode, 1, early_root.stdout + early_root.stderr)
+
+        self.behavior.write_text('unavailable\n')
+        failed = self.cli('iterate', checkout)
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        invalid = self.cli('mark', checkout, '--proof', 'Attempt after a failing check')
+        self.assertEqual(invalid.returncode, 1, invalid.stdout + invalid.stderr)
+        self.assertIn('passing result', invalid.stderr)
+
+        self.behavior.write_text('expected\n')
+        self.successful('iterate', checkout)
+        self.successful('mark', checkout, '--proof', 'Checkout fixture passed')
+        self.assertIn(f'Next ready contract is {confirmation}', self.stop()['reason'])
+        self.successful('iterate', confirmation)
+        self.successful('mark', confirmation, '--proof', 'Confirmation and prerequisite passed')
+        self.successful('iterate', root)
+        self.successful('mark', root, '--proof', 'Both child checks passed')
+        self.assertIn(f'[satisfied] {root}', self.successful('status', root))
+
+    def test_reference_waits_for_source_and_satisfied_inhibitor_blocks_mark(self):
+        source = self.declare()
+        reference = self.declare_contract('Reuse verified checkout evidence', '--action', f'contract:{source}')
+        before_source = self.cli('iterate', reference)
+        self.assertEqual(before_source.returncode, 1, before_source.stdout + before_source.stderr)
+        self.successful('iterate', source)
+        self.successful('mark', source, '--proof', 'The source fixture passed')
+        self.successful('iterate', reference)
+        self.successful('mark', reference, '--proof', 'Referenced evidence was satisfied')
+
+        alternative = self.declare_contract('Alternative checkout', '--name', 'alternative',
+                                            '--test', f'./{self.test.name}')
+        decision = self.declare_contract('Accept the checkout policy', '--name', 'decision',
+                                         '--inhibits', alternative, '--test', f'./{self.test.name}')
+        self.successful('iterate', decision)
+        self.successful('mark', decision, '--proof', 'The checkout decision passed')
+        self.successful('iterate', alternative)
+        inhibited = self.cli('mark', alternative, '--proof', 'Attempt to mark an inhibited contract')
+        self.assertEqual(inhibited.returncode, 1, inhibited.stdout + inhibited.stderr)
+        self.assertIn('inhibit', (inhibited.stdout + inhibited.stderr).lower())
 
 
 if __name__ == '__main__':

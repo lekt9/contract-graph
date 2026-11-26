@@ -31,6 +31,9 @@ class Contract:
     inputs: tuple = ()
     cache: bool = False
     on: tuple = ()
+    scope: str = ''
+    sources: tuple = ()
+    supersedes: tuple = ()
 
     @property
     def prerequisites(self):
@@ -38,7 +41,7 @@ class Contract:
 
     def definition(self):
         data = {'claim': self.claim, 'test': self.test}
-        for key in ('requires', 'uses_evidence_from', 'inputs', 'cache', 'on'):
+        for key in ('requires', 'uses_evidence_from', 'inputs', 'cache', 'on', 'scope', 'sources', 'supersedes'):
             if value := getattr(self, key):
                 data[key] = value
         return data
@@ -71,7 +74,9 @@ def read_contract(project, path):
 
 
 def parse_contract(name, data):
-    if not isinstance(data, dict) or set(data) - {'claim', 'test', 'requires', 'uses_evidence_from', 'inputs', 'cache', 'on'}:
+    fields = {'claim', 'test', 'requires', 'uses_evidence_from', 'inputs', 'cache', 'on',
+              'scope', 'sources', 'supersedes'}
+    if not isinstance(data, dict) or set(data) - fields:
         raise ValueError(f'{name} contains an invalid contract definition')
     claim = data.get('claim')
     test = data.get('test')
@@ -81,7 +86,7 @@ def parse_contract(name, data):
             or not all(isinstance(arg, str) and '\0' not in arg for arg in test)):
         raise ValueError(f'{name} must supply a test command as a nonempty argv array')
     values = {}
-    for key in ('requires', 'uses_evidence_from', 'inputs', 'on'):
+    for key in ('requires', 'uses_evidence_from', 'inputs', 'on', 'sources', 'supersedes'):
         items = data.get(key, [])
         if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
             raise ValueError(f'{name} {key} must be an array of strings')
@@ -96,7 +101,14 @@ def parse_contract(name, data):
         raise ValueError(f'{name} cache must be a boolean and true requires declared inputs')
     if any(not EVENT_PATTERN.fullmatch(event) for event in values['on']):
         raise ValueError(f'{name} on must contain event names such as schema.updated')
-    return Contract(name, claim, tuple(test), cache=cache, **values)
+    scope = data.get('scope', '')
+    if not isinstance(scope, str) or scope != scope.strip():
+        raise ValueError(f'{name} scope must be a trimmed string')
+    if any(not source.strip() for source in values['sources']):
+        raise ValueError(f'{name} sources must contain nonempty references')
+    if any(not NAME_PATTERN.fullmatch(target) for target in values['supersedes']):
+        raise ValueError(f'{name} supersedes must contain contract names')
+    return Contract(name, claim, tuple(test), cache=cache, scope=scope, **values)
 
 
 def order(contracts, targets=()):
@@ -125,8 +137,44 @@ def order(contracts, targets=()):
     return tuple(ordered.values())
 
 
-def load(project):
+def load_registry(project):
     return {path.stem: read_contract(project, path) for path in definitions(project)}
+
+
+def replacements(contracts):
+    replaced_by = {}
+    for contract in contracts.values():
+        for target in contract.supersedes:
+            if target not in contracts:
+                raise ValueError(f'{contract.name} supersedes unknown contract {target}')
+            if contracts[target].scope != contract.scope:
+                raise ValueError(f'{contract.name} and {target} must have the same scope to supersede')
+            if target in replaced_by:
+                raise ValueError(f'{target} has multiple replacements: {replaced_by[target]}, {contract.name}')
+            replaced_by[target] = contract.name
+
+    for name in replaced_by:
+        visited = set()
+        while name in replaced_by:
+            if name in visited:
+                raise ValueError(f'Contract supersession cycle at {name}')
+            visited.add(name)
+            name = replaced_by[name]
+    return replaced_by
+
+
+def active_contracts(contracts, replaced_by):
+    active = {name: contract for name, contract in contracts.items() if name not in replaced_by}
+    for contract in active.values():
+        for dependency in contract.prerequisites:
+            if dependency in replaced_by:
+                raise ValueError(f'{contract.name} requires superseded contract {dependency}. Update the dependency.')
+    return active
+
+
+def load(project):
+    contracts = load_registry(project)
+    return active_contracts(contracts, replacements(contracts))
 
 
 def archive_action(name, argv):
@@ -165,22 +213,26 @@ def register(project, contract):
 
 
 def validate_declaration(project, name, data):
-    contracts = load(project)
+    contracts = load_registry(project)
     definition_path(project, name)
     if name in contracts:
         raise ValueError(f'Contract already exists: {name}')
     if not data['test']:
         raise ValueError('Supply a claim and a real unit or behavioral test command after --test')
     contract = contracts[name] = parse_contract(name, data)
-    order(contracts)
+    order(active_contracts(contracts, replacements(contracts)))
     return contract
 
 
 def remove(project, name):
-    contracts = load(project)
+    contracts = load_registry(project)
     if name not in contracts:
         raise ValueError(f'Unknown contract {name}')
-    dependents = [contract.name for contract in contracts.values() if name in contract.prerequisites]
+    replaced_by = replacements(contracts)
+    if name in replaced_by or contracts[name].supersedes:
+        raise ValueError(f'{name} is part of a supersession chain. Review the registry before editing it.')
+    active = active_contracts(contracts, replaced_by)
+    dependents = [contract.name for contract in active.values() if name in contract.prerequisites]
     if dependents:
         raise ValueError(f'{name} is required by {", ".join(dependents)}. Update those declarations first.')
     path = definition_path(project, name)
@@ -201,6 +253,8 @@ def definition_digest(contract):
         definition.extend((contract.uses_evidence_from, contract.inputs, contract.cache))
     if contract.on:
         definition.append({'on': contract.on})
+    if contract.scope or contract.supersedes:
+        definition.append({'scope': contract.scope, 'supersedes': contract.supersedes})
     return hashlib.sha256(json.dumps(definition).encode()).hexdigest()
 
 

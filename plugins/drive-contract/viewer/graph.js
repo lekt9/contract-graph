@@ -18,10 +18,10 @@ const statuses = {
   reused: ['Reused', 'var(--mint)'], stale: ['Stale', 'var(--amber)'],
   fail: ['Failing', 'var(--red)'], blocked: ['Blocked', 'var(--amber)'],
   active: ['Active', 'var(--blue)'], pending: ['Pending', 'var(--muted)'],
-  unchecked: ['Unchecked', 'var(--muted)'], rejected: ['Rejected', 'var(--red)'],
+  superseded: ['Superseded', 'var(--muted)'], unchecked: ['Unchecked', 'var(--muted)'], rejected: ['Rejected', 'var(--red)'],
   merged: ['Superseded', 'var(--violet)'],
 };
-const priority = ['fail', 'blocked', 'stale', 'active', 'pending', 'unchecked', 'pass', 'reused', 'satisfied', 'merged', 'rejected'];
+const priority = ['fail', 'blocked', 'stale', 'active', 'pending', 'unchecked', 'pass', 'reused', 'satisfied', 'merged', 'rejected', 'superseded'];
 const hiddenEdges = new Set();
 let snapshot, fingerprint, fetchVersion = 0, selected, layout;
 let sessionSelection = '';

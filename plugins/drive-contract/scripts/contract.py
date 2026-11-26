@@ -106,7 +106,12 @@ def project_command(project, args, session):
         with regressions.mutation_lock(project):
             regressions.remove(project, args.name)
         return 0
-    contracts = regressions.load(project)
+    registry = regressions.load_registry(project)
+    replaced_by = regressions.replacements(registry)
+    contracts = regressions.active_contracts(registry, replaced_by)
+    for name in args.names:
+        if name in replaced_by:
+            raise ValueError(f'{name} was superseded by {replaced_by[name]}')
     all_contracts = regressions.order(contracts)
     selected = regressions.order(contracts, args.names) if args.names else all_contracts
     if args.verb == 'graph':
@@ -114,9 +119,11 @@ def project_command(project, args, session):
             dependencies = ', '.join(contract.requires) or '(none)'
             evidence = ', '.join(contract.uses_evidence_from)
             events = ', '.join(contract.on)
+            supersedes = ', '.join(contract.supersedes)
             print(f'{contract.name} <- {dependencies}'
                   + (f' [evidence: {evidence}]' if evidence else '')
-                  + (f' [events: {events}]' if events else ''))
+                  + (f' [events: {events}]' if events else '')
+                  + (f' [supersedes: {supersedes}]' if supersedes else ''))
         return 0
     from check_plan import make_plan, print_plan
     if args.affected and args.names:
@@ -155,6 +162,9 @@ def main():
     declare.add_argument('--input', action='append', default=[], help='project-relative file or glob')
     declare.add_argument('--cache', action='store_true', help='allow reuse for deterministic checks')
     declare.add_argument('--on', action='append', default=[], help='event topic that rechecks this contract')
+    declare.add_argument('--scope', default='', help='stable scope for the guarantee')
+    declare.add_argument('--source', action='append', default=[], help='prompt or issue reference')
+    declare.add_argument('--supersedes', action='append', default=[], help='standing contract this explicitly replaces')
     witness = declare.add_mutually_exclusive_group(required=True)
     witness.add_argument('--action', help='sequence or contract:<session-id> composition')
     witness.add_argument('--test', nargs=argparse.REMAINDER,
@@ -185,6 +195,13 @@ def main():
     check.add_argument('names', nargs='*')
     commands.add_parser('graph').add_argument('names', nargs='*')
     commands.add_parser('remove').add_argument('name')
+    match = commands.add_parser('match', help='rank related active contracts for review')
+    match.add_argument('claim')
+    match.add_argument('--scope', help='only search this exact scope')
+    match.add_argument('--model', help='embedding model and revision used for caching')
+    match.add_argument('--limit', type=int, default=5)
+    match.add_argument('--embed', nargs=argparse.REMAINDER,
+                       help='adapter argv, last; reads a JSON string array and returns vectors')
     view = commands.add_parser('view', help='open the live contract graph and task list')
     view.add_argument('--open', action='store_true', help='open the viewer in your browser')
     event = commands.add_parser('event', help='recheck contracts subscribed to an event')
@@ -206,6 +223,15 @@ def main():
         if args.verb == 'view':
             from viewer import serve
             return serve(args.project.resolve(strict=True), session=session, open_browser=args.open)
+        if args.verb == 'match':
+            from semantic_intake import DEFAULT_MODEL, default_adapter, match
+            if args.embed is not None and not args.model:
+                raise ValueError('Use --model <model-and-revision> with a custom --embed command')
+            adapter = args.embed if args.embed is not None else default_adapter()
+            model = args.model or DEFAULT_MODEL
+            results = match(args.project.resolve(strict=True), args.claim, args.scope, model, adapter, args.limit)
+            print(json.dumps(results, indent=2))
+            return 0
         if args.verb in {'check', 'graph', 'remove'}:
             return project_command(args.project.resolve(strict=True), args, session)
         if not session:
@@ -228,14 +254,16 @@ def archive_command(run, args):
             declaration = regressions.validate_declaration(run.project, args.name, {
                 'claim': args.claim, 'test': args.test, 'requires': args.requires,
                 'uses_evidence_from': args.uses_evidence_from, 'inputs': args.input,
-                'cache': args.cache, 'on': args.on,
+                'cache': args.cache, 'on': args.on, 'scope': args.scope,
+                'sources': args.source, 'supersedes': args.supersedes,
             })
             action = standing_action(run, args.name)
         else:
             action = args.action
             if action != 'sequence' and not action.startswith('contract:'):
                 raise ValueError('Use --name and --test to declare a unit or behavioral regression')
-            if args.name or args.requires or args.uses_evidence_from or args.input or args.cache or args.on:
+            if (args.name or args.requires or args.uses_evidence_from or args.input or args.cache
+                    or args.on or args.scope or args.source or args.supersedes):
                 raise ValueError('Standing test declaration flags require --test')
         command = ['declare', args.claim, '--action', action, '--no-drive']
         if args.parent:
@@ -303,8 +331,8 @@ def archive_command(run, args):
 
 def validate_registered_witness(run, cid):
     name = regressions.witness_name(node(cid)['action'])
-    if name:
-        regressions.read_contract(run.project, regressions.definition_path(run.project, name))
+    if name and name not in regressions.load(run.project):
+        raise ValueError(f'{name} is no longer an active standing contract')
     return name
 
 

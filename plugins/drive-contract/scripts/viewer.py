@@ -73,8 +73,11 @@ def read_snapshot(project, requested=None, preferred=None, *, fallback_latest=Tr
             contracts[path.stem] = regressions.read_contract(project, path)
         except (OSError, ValueError) as error:
             snapshot['warnings'].append(f'{path.name}: {error}')
+    replaced_by = {}
     try:
-        ordered = regressions.order(contracts)
+        replaced_by = regressions.replacements(contracts)
+        active = regressions.active_contracts(contracts, replaced_by)
+        ordered = regressions.order(active)
     except ValueError as error:
         snapshot['warnings'].append(str(error))
         ordered = tuple(contracts.values())
@@ -88,7 +91,9 @@ def read_snapshot(project, requested=None, preferred=None, *, fallback_latest=Tr
         from check_plan import make_plan
         plan = make_plan(project, ordered, history, affected=True, compare_runner=False)
         freshness = {entry.contract.name: entry for entry in plan.entries}
-    for contract in ordered:
+    ordered_names = {contract.name for contract in ordered}
+    historical = (contracts[name] for name in sorted(replaced_by.keys() - ordered_names))
+    for contract in (*ordered, *historical):
         check = history.get(contract.name, {})
         current = check.get('definition') == regressions.definition_digest(contract)
         status = check['status'].lower() if current else 'unchecked'
@@ -99,6 +104,9 @@ def read_snapshot(project, requested=None, preferred=None, *, fallback_latest=Tr
             reason = entry.reason if current and entry else 'contract definition changed'
         elif status == 'pass' and check.get('reused'):
             status = 'reused'
+        if replacement := replaced_by.get(contract.name):
+            status, reason = 'superseded', f'Replaced by {replacement}'
+            connect(f'test:{replacement}', f'test:{contract.name}', 'supersedes')
         snapshot['nodes'].append({
             'id': f'test:{contract.name}', 'name': contract.name, 'claim': contract.claim,
             'kind': 'standing', 'status': status, 'reason': reason,
