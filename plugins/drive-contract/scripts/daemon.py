@@ -21,6 +21,7 @@ import regressions
 
 WORKER = Path(__file__).with_name('contract_worker.py')
 HEAD_TOPIC = 'git.changed'
+LOCAL_INDEX = 'codedb.snapshot'
 
 
 def now():
@@ -37,6 +38,13 @@ def git(project, *args, data=None, env=None):
 
 def head(project):
     return git(project, 'rev-parse', '--verify', 'HEAD^{commit}').decode().strip()
+
+
+def source_files(project):
+    files = checkout_files(project)
+    if LOCAL_INDEX in files and not git(project, 'ls-files', '--cached', '--', LOCAL_INDEX):
+        files.pop(LOCAL_INDEX)
+    return files
 
 
 def directory(project):
@@ -141,7 +149,7 @@ def finish_repair(project, contract, receipt, attempt):
     active = receipt['active_repair']
     if head(project) != receipt['revision']:
         raise ValueError('Repair changed the candidate Git revision')
-    changed = changes(active['before'], checkout_files(project))
+    changed = changes(active['before'], source_files(project))
     receipt['repairs'][contract.name] = dict(attempt, changed=changed,
                                              definition=regressions.definition_digest(contract))
     del receipt['active_repair']
@@ -157,7 +165,10 @@ def candidate_patch(candidate, revision):
     with TemporaryDirectory() as temporary:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(temporary) / 'index'))
         git(candidate, 'read-tree', revision, env=env)
-        git(candidate, 'add', '-A', env=env)
+        selection = ['.']
+        if not git(candidate, 'ls-files', '--cached', '--', LOCAL_INDEX, env=env):
+            selection.append(f':(exclude){LOCAL_INDEX}')
+        git(candidate, 'add', '-A', '--', *selection, env=env)
         return git(candidate, 'diff', '--cached', '--binary', revision, env=env)
 
 
@@ -209,7 +220,7 @@ def process_locked(project, path, receipt, candidate_dir, verify_dir, lock, allo
                     print(f"{receipt['delivery']} {name} {results[name]['status']}", flush=True)
                 if (allow_repair and contract.repair_paths and name not in receipt['repairs']
                         and results[name]['status'] == 'FAIL'):
-                    receipt['active_repair'] = {'name': name, 'before': checkout_files(candidate)}
+                    receipt['active_repair'] = {'name': name, 'before': source_files(candidate)}
                     write_state(path, receipt)
                     attempt = dispatch(candidate, lock, 'repair', prompt=repair_prompt(
                         contract, selection, results, prior_repairs(project, contract)))

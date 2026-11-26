@@ -85,7 +85,8 @@ class ContractDaemonTest(unittest.TestCase):
         self.declare('client', 'assert open("source").read() == "good"', requires=['source'])
         (self.project / 'source').write_text('bad')
         self.commit()
-        self.fake_codex('assert "neighbors" in prompt and "client" in prompt\nPath("source").write_text("good")')
+        self.fake_codex('assert "neighbors" in prompt and "client" in prompt\n'
+                        'Path("codedb.snapshot").write_bytes(b"generated")\nPath("source").write_text("good")')
         self.run_cli('enqueue', 'file.changed', '--id', 'first')
         self.run_cli('daemon', '--once', '--repair')
         record, = self.deliveries()
@@ -93,6 +94,7 @@ class ContractDaemonTest(unittest.TestCase):
         self.assertEqual(record['repairs']['source']['usage']['input_tokens'], 10)
         self.assertEqual({k: v['status'] for k, v in record['verification'].items()}, {'source': 'PASS', 'client': 'PASS'})
         self.assertIn('+good', (self.project / record['patch']).read_text())
+        self.assertNotIn('codedb.snapshot', (self.project / record['patch']).read_text())
         self.assertEqual((self.project / 'source').read_text(), 'bad')
         self.fake_codex('assert \'"delivery": "first"\' in prompt\nPath("source").write_text("good")')
         self.run_cli('enqueue', 'file.changed', '--id', 'second')
@@ -108,6 +110,15 @@ class ContractDaemonTest(unittest.TestCase):
         record, = self.deliveries()
         self.assertIn('outside its declared paths', record['error'])
         self.assertNotIn('patch', record)
+
+    def test_a_tracked_codedb_snapshot_still_obeys_scope(self):
+        self.declare('source', 'raise AssertionError("red witness")', on=['file.changed'], repair_paths=['source'])
+        (self.project / 'codedb.snapshot').write_bytes(b'tracked data')
+        self.commit()
+        self.fake_codex('Path("codedb.snapshot").write_bytes(b"edited")')
+        self.run_cli('enqueue', 'file.changed', '--id', 'tracked')
+        self.run_cli('daemon', '--once', '--repair', expected=2)
+        self.assertIn('outside its declared paths: codedb.snapshot', self.deliveries()[0]['error'])
 
     def test_restarts_without_repeating_a_recorded_upstream_check(self):
         upstream = self.root / 'upstream'
