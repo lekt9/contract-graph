@@ -109,6 +109,7 @@ class Entry:
     evidence: dict
     reason: str
     reuse: bool = False
+    observation: Optional[dict] = None
 
 
 @dataclass
@@ -161,10 +162,12 @@ def make_plan(project, contracts, history, *, affected, compare_runner=True):
     environment = digest([sys.version, sys.platform, sorted(os.environ.items())]) if compare_runner else None
     binaries = {}
     entries = {}
+    consumed = {name for contract in contracts for name in contract.uses_evidence_from}
     for contract in contracts:
         name = contract.name
         evidence = {}
         prior = history.get(name, {})
+        observation = prior.get('observation')
         upstream = {dep: entries[dep].evidence.get('fingerprint') for dep in contract.uses_evidence_from}
 
         if not contract.cache:
@@ -179,7 +182,7 @@ def make_plan(project, contracts, history, *, affected, compare_runner=True):
                     executable = contract.test[0]
                     if executable not in binaries:
                         binaries[executable] = executable_digest(project, executable)
-                    runner = digest([1, environment, binaries[executable]])
+                    runner = digest([2, environment, binaries[executable]])
                 else:
                     runner = prior.get('runner')
             except (OSError, RuntimeError, ValueError) as error:
@@ -197,6 +200,11 @@ def make_plan(project, contracts, history, *, affected, compare_runner=True):
                     reason = 'last check was blocked'
                 elif not prior.get('fingerprint'):
                     reason = 'no reusable passing result'
+                elif name in consumed and (not isinstance(observation, dict)
+                                           or not isinstance(observation.get('output'), str)
+                                           or observation.get('status') != 'PASS'
+                                           or observation.get('exit') != 0):
+                    reason = 'upstream output is missing'
                 elif prior.get('definition') != definition:
                     reason = 'contract definition changed'
                 elif changed := changes(prior.get('inputs', {}), files):
@@ -219,7 +227,7 @@ def make_plan(project, contracts, history, *, affected, compare_runner=True):
             reason = fallback
         elif not affected:
             reason = 'full check requested'
-        entries[name] = Entry(contract, evidence, reason, reuse)
+        entries[name] = Entry(contract, evidence, reason, reuse, observation if reuse else None)
 
     snapshot = {
         'files': checkout,

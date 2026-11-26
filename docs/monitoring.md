@@ -44,3 +44,23 @@ Append `--repair` to the event command or watcher when you want that process to 
 The launcher uses Codex's workspace-write sandbox and a noninteractive approval policy. It gives the agent the receipt and a test command, asks it to preserve tests and declarations, and makes one attempt per unresolved failing contract. A passing check clears the incident. After a repair attempt the runner executes a fresh check of the original selection and preserves the recheck in the receipt. If a declaration changed during repair, the receipt flags it for review.
 
 Run the watcher in a terminal or under your existing process supervisor for continuous monitoring. Use a stable project path and capture stdout and stderr if it runs unattended. A single watcher owns each project at a time. Named deliveries and the watcher share an event lock so they cannot start overlapping repairs in that project.
+
+## Run the daemon
+
+Use the daemon when deliveries must survive a process restart or produce an independently verified repair patch. The daemon reads committed definitions and tests from the checkout root. A delivery pins the commit current when it was queued. Subscribe with `"on": ["git.changed"]` to queue each newly observed commit automatically. A webhook producer can use any declared topic and a stable delivery ID.
+
+```sh
+python3 "$runner" --project "$project" enqueue schema.published --id delivery-42
+python3 "$runner" --project "$project" daemon --repair
+python3 "$runner" --project "$project" daemon-status
+```
+
+Omit `--repair` for check-only operation. Use `--once` to drain the queue, or run the foreground daemon under a process supervisor. The daemon marks previous commits as historical in `daemon-status`. It does not poll Git remotes. A remote build or webhook should tell it when the checkout has advanced.
+
+The daemon sends each ready check to a worker over stdin and reads its JSON result from stdout. It persists the result before unlocking dependents. A check with `uses_evidence_from` gets the named upstream results as `CONTRACT_EVIDENCE_JSON`, including verdicts and bounded output. A worker holds a lease for its candidate checkout. After an interruption, a new daemon waits for the worker to exit, then continues from the saved receipt. A check interrupted before its result was recorded can run again, so checks should be safe to repeat.
+
+Declare `repair_paths` in a contract or add repeatable `--repair-path` options to grant its repair worker a write scope. Each agent receives the selected contract, its immediate graph neighbors, the failed check output, and a short record of previously verified repairs for the same definition. The daemon rejects edits outside the declared paths and always protects contract definitions. An untracked `codedb.snapshot` is treated as a generated local index and excluded from patches. A tracked snapshot follows the normal scope rule. Runs are serial within a project so repairs can build on each other without editing concurrently.
+
+The daemon repairs in a detached worktree. It applies the resulting patch to another clean worktree and runs the selected graph again before publishing a patch. The source checkout stays available for the owner's work. Inspect the receipt and patch under `.contract-runs/daemon/`. The receipt records the pinned revision, check verdicts, changed paths, and any reported model usage. Review and apply a verified patch using your normal change process.
+
+The existing `event` and `watch` commands remain available for immediate checks and file monitoring. Their receipts and in-place repair behavior stay the same.

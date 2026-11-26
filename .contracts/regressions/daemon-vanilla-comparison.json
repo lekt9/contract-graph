@@ -1,0 +1,9 @@
+{
+  "claim": "Daemon and vanilla Codex run the same cases with independently scored outcomes",
+  "test": [
+    "python3",
+    "benchmarks/compare_codex.py",
+    "--verify",
+    "benchmarks/results/daemon-vs-vanilla.json"
+  ]
+}

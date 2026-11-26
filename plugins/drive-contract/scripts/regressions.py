@@ -35,6 +35,7 @@ class Contract:
     sources: tuple = ()
     supersedes: tuple = ()
     match_phrases: tuple = ()
+    repair_paths: tuple = ()
 
     @property
     def prerequisites(self):
@@ -42,7 +43,7 @@ class Contract:
 
     def definition(self):
         data = {'claim': self.claim, 'test': self.test}
-        for key in ('requires', 'uses_evidence_from', 'inputs', 'cache', 'on', 'scope', 'sources', 'supersedes', 'match_phrases'):
+        for key in ('requires', 'uses_evidence_from', 'inputs', 'cache', 'on', 'scope', 'sources', 'supersedes', 'match_phrases', 'repair_paths'):
             if value := getattr(self, key):
                 data[key] = value
         return data
@@ -76,7 +77,7 @@ def read_contract(project, path):
 
 def parse_contract(name, data):
     fields = {'claim', 'test', 'requires', 'uses_evidence_from', 'inputs', 'cache', 'on',
-              'scope', 'sources', 'supersedes', 'match_phrases'}
+              'scope', 'sources', 'supersedes', 'match_phrases', 'repair_paths'}
     if not isinstance(data, dict) or set(data) - fields:
         raise ValueError(f'{name} contains an invalid contract definition')
     claim = data.get('claim')
@@ -87,16 +88,18 @@ def parse_contract(name, data):
             or not all(isinstance(arg, str) and '\0' not in arg for arg in test)):
         raise ValueError(f'{name} must supply a test command as a nonempty argv array')
     values = {}
-    for key in ('requires', 'uses_evidence_from', 'inputs', 'on', 'sources', 'supersedes', 'match_phrases'):
+    for key in ('requires', 'uses_evidence_from', 'inputs', 'on', 'sources', 'supersedes', 'match_phrases', 'repair_paths'):
         items = data.get(key, [])
         if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
             raise ValueError(f'{name} {key} must be an array of strings')
         values[key] = tuple(dict.fromkeys(items))
-    for pattern in values['inputs']:
-        path = PurePosixPath(pattern)
-        if (not path.parts or path.is_absolute() or '..' in path.parts or '\0' in pattern
-                or path.parts[0] in {'.git', '.contract-runs'}):
-            raise ValueError(f'{name} inputs must be project-relative files or globs: {pattern}')
+    for key in ('inputs', 'repair_paths'):
+        reserved = {'.git', '.contract-runs'} | ({'.contracts'} if key == 'repair_paths' else set())
+        for pattern in values[key]:
+            path = PurePosixPath(pattern)
+            if (not path.parts or path.is_absolute() or '..' in path.parts or '\0' in pattern
+                    or path.parts[0] in reserved):
+                raise ValueError(f'{name} {key} must be project-relative files or globs: {pattern}')
     cache = data.get('cache', False)
     if not isinstance(cache, bool) or (cache and not values['inputs']):
         raise ValueError(f'{name} cache must be a boolean and true requires declared inputs')
@@ -258,6 +261,8 @@ def definition_digest(contract):
         definition.append({'on': contract.on})
     if contract.scope or contract.supersedes:
         definition.append({'scope': contract.scope, 'supersedes': contract.supersedes})
+    if contract.repair_paths:
+        definition.append({'repair_paths': contract.repair_paths})
     return hashlib.sha256(json.dumps(definition).encode()).hexdigest()
 
 
@@ -288,7 +293,7 @@ def write_check_history(project, history):
     scratch.replace(path)
 
 
-def save_check_results(project, contracts, results, started, evidence, reused, workspace):
+def save_check_results(project, contracts, results, started, evidence, reused, workspace, observations):
     if not results:
         return
     with mutation_lock(project):
@@ -307,6 +312,8 @@ def save_check_results(project, contracts, results, started, evidence, reused, w
                 }
                 if results[name] == 'PASS':
                     history[name].update(evidence.get(name, {}))
+                    if name in observations:
+                        history[name]['observation'] = observations[name]
                 if name in reused and results[name] == 'PASS':
                     history[name].update(reused=True, checked=previous.get('checked', finished))
         if workspace is not None and history.get(WORKSPACE_HISTORY_KEY, {}).get('started', '') <= started:
@@ -316,11 +323,14 @@ def save_check_results(project, contracts, results, started, evidence, reused, w
 
 def check(project, plan, *, affected=False, whole_workspace=True):
     from check_plan import make_plan
+    from contract_worker import check_environment, run_check
 
     started = datetime.now(timezone.utc).isoformat()
     results = {}
     reused = set()
     contracts = tuple(entry.contract for entry in plan.entries)
+    consumed = {name for contract in contracts for name in contract.uses_evidence_from}
+    observations = {}
     if affected and plan.note:
         print(plan.note, flush=True)
     for entry in plan.entries:
@@ -333,14 +343,24 @@ def check(project, plan, *, affected=False, whole_workspace=True):
         elif entry.reuse:
             status, detail = 'PASS', ''
             reused.add(name)
+            if entry.observation is not None:
+                observations[name] = entry.observation
         else:
             print(f'CHECK {name} {label}', flush=True)
             try:
-                result = subprocess.run(
-                    contract.test, cwd=project, stdin=subprocess.DEVNULL, check=False,
-                )
-                status = 'PASS' if result.returncode == 0 else 'FAIL'
-                detail = '' if status == 'PASS' else f' (exit {result.returncode})'
+                upstream = {dependency: observations[dependency] for dependency in contract.uses_evidence_from}
+                if name in consumed:
+                    observation = run_check(contract.test, project, upstream, timeout=None, echo=True)
+                    observations[name] = observation
+                    status = observation['status']
+                    detail = '' if status == 'PASS' else f' ({observation.get("exit", observation["output"])})'
+                else:
+                    result = subprocess.run(
+                        contract.test, cwd=project, env=check_environment(upstream),
+                        stdin=subprocess.DEVNULL, check=False,
+                    )
+                    status = 'PASS' if result.returncode == 0 else 'FAIL'
+                    detail = '' if status == 'PASS' else f' (exit {result.returncode})'
             except (OSError, ValueError) as error:
                 status, detail = 'FAIL', f' ({error})'
         display = 'REUSED' if name in reused else status
@@ -368,7 +388,7 @@ def check(project, plan, *, affected=False, whole_workspace=True):
                 results = {name: 'STALE' if status == 'PASS' else status for name, status in results.items()}
     try:
         save_check_results(project, contracts, results, started, evidence, reused,
-                           workspace if whole_workspace else None)
+                           workspace if whole_workspace else None, observations)
     except (OSError, ValueError) as error:
         print(f'Could not record check history: {error}', file=sys.stderr)
     return results

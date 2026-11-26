@@ -11,7 +11,7 @@ The filename under `.contracts/regressions/` is the contract name. Use lowercase
 | `claim` | The guarantee in plain language |
 | `test` | An argument array for a specific unit or behavioral test |
 | `requires` | Contracts that must pass before this test executes |
-| `uses_evidence_from` | Prerequisites whose refreshed evidence also invalidates this test in affected mode |
+| `uses_evidence_from` | Prerequisites whose bounded output is available to this test and whose refreshed evidence invalidates it in affected mode |
 | `inputs` | Project-relative files or globs for file watching and optional caching |
 | `cache` | Set to `true` to reuse passing results for a deterministic check with declared inputs |
 | `on` | Named topics that initiate an event check |
@@ -44,6 +44,8 @@ For the same guarantee, add the new source reference to the existing definition 
 Use plain `check` for a full verification, including in CI. `check <name>` runs that contract and its prerequisite closure. The first full check supplies the workspace baseline used by `check --affected`. Add `--plan` to inspect the decision without running tests or altering history.
 
 A cacheable test must declare the source, tests, fixtures, configuration, and other files that affect its result. Include any relevant ignored files explicitly. The planner fingerprint includes the runner and environment. It falls back to a full run when the workspace snapshot is missing or contains changes without a declared owner. Unmatched inputs, unverifiable runners, live-service checks and checks with failed or refreshed evidence are run fresh. If inputs change during an affected run, rerun to collect current evidence.
+
+Checks that declare `uses_evidence_from` read prerequisite verdicts, exit codes, and up to 2,400 bytes of output per prerequisite through `CONTRACT_EVIDENCE_JSON`. This works in direct checks, wraps, events, and daemon workers. An affected check reruns an upstream check if reusable output is missing.
 
 ## Wrap selected checks
 

@@ -1,0 +1,9 @@
+{
+  "claim": "Wrapping and daemon delivery use the same active guarantees and feed the same upstream evidence to downstream tests",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_daemon.ContractDaemonTest.test_two_hunters_and_daemon_share_active_guarantees_and_upstream_evidence"
+  ]
+}

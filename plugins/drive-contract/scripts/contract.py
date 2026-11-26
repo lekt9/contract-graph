@@ -234,6 +234,7 @@ def main():
     declare.add_argument('--match-phrase', action='append', default=[], help='alternate phrasing for semantic lookup')
     declare.add_argument('--source', action='append', default=[], help='prompt or issue reference')
     declare.add_argument('--supersedes', action='append', default=[], help='standing contract this explicitly replaces')
+    declare.add_argument('--repair-path', action='append', default=[], help='file or glob an isolated repair may change')
     witness = declare.add_mutually_exclusive_group(required=True)
     witness.add_argument('--action', help='sequence or contract:<session-id> composition')
     witness.add_argument('--test', nargs=argparse.REMAINDER,
@@ -287,9 +288,27 @@ def main():
     watch = commands.add_parser('watch', help='recheck contracts when their declared inputs change')
     watch.add_argument('--interval', type=float, default=1.0, help='poll interval in seconds')
     watch.add_argument('--repair', action='store_true', help='start Codex on a new failure')
+    daemon = commands.add_parser('daemon', help='process durable deliveries through contract workers')
+    daemon.add_argument('--once', action='store_true', help='drain pending deliveries and exit')
+    daemon.add_argument('--repair', action='store_true', help='allow scoped Codex repairs in detached worktrees')
+    daemon.add_argument('--interval', type=float, default=1.0, help='queue and Git polling interval in seconds')
+    enqueue = commands.add_parser('enqueue', help='queue a named delivery for the daemon')
+    enqueue.add_argument('topic')
+    enqueue.add_argument('--id', required=True, help='stable delivery identifier')
+    commands.add_parser('daemon-status', help='show persisted daemon deliveries as JSON')
     args = parser.parse_args()
     session = args.session or (os.environ.get('CODEX_THREAD_ID') if args.codex else None)
     try:
+        if args.verb in {'daemon', 'enqueue', 'daemon-status'}:
+            from daemon import enqueue_event, serve_daemon, status
+            project = args.project.resolve(strict=True)
+            if args.verb == 'enqueue':
+                print(json.dumps(enqueue_event(project, args.topic, args.id)))
+                return 0
+            if args.verb == 'daemon-status':
+                print(json.dumps(status(project), indent=2))
+                return 0
+            return serve_daemon(project, args)
         if args.verb in {'event', 'watch'}:
             from monitor import run_event, watch_files
             project = args.project.resolve(strict=True)
@@ -332,6 +351,7 @@ def archive_command(run, args):
                 'uses_evidence_from': args.uses_evidence_from, 'inputs': args.input,
                 'cache': args.cache, 'on': args.on, 'scope': args.scope,
                 'sources': args.source, 'supersedes': args.supersedes, 'match_phrases': args.match_phrase,
+                'repair_paths': args.repair_path,
             })
             action = standing_action(run, args.name)
         else:
@@ -339,7 +359,7 @@ def archive_command(run, args):
             if action != 'sequence' and not action.startswith('contract:'):
                 raise ValueError('Use --name and --test to declare a unit or behavioral regression')
             if (args.name or args.requires or args.uses_evidence_from or args.input or args.cache
-                    or args.on or args.scope or args.source or args.supersedes or args.match_phrase):
+                    or args.on or args.scope or args.source or args.supersedes or args.match_phrase or args.repair_path):
                 raise ValueError('Standing test declaration flags require --test')
         command = ['declare', args.claim, '--action', action, '--no-drive']
         if args.parent:
