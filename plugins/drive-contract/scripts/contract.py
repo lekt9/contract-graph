@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -114,9 +115,11 @@ def project_command(project, args, session):
             dependencies = ', '.join(contract.requires) or '(none)'
             evidence = ', '.join(contract.uses_evidence_from)
             events = ', '.join(contract.on)
+            policy = 'command' if isinstance(contract.repair, tuple) else contract.repair
             print(f'{contract.name} <- {dependencies}'
                   + (f' [evidence: {evidence}]' if evidence else '')
-                  + (f' [events: {events}]' if events else ''))
+                  + (f' [events: {events}]' if events else '')
+                  + (f' [repair: {policy}]' if policy else ''))
         return 0
     from check_plan import make_plan, print_plan
     if args.affected and args.names:
@@ -160,6 +163,12 @@ def main():
                           help='the test command contains the entire verifier')
     declare.add_argument('--cache', action='store_true', help='allow reuse for deterministic checks')
     declare.add_argument('--on', action='append', default=[], help='event topic that rechecks this contract')
+    policy = declare.add_mutually_exclusive_group()
+    policy.add_argument('--repair-command', metavar='COMMAND', help='quoted command to try before Codex')
+    policy.add_argument('--recall-repair', action='store_const', const='recall', dest='repair_policy',
+                        help='reuse a verified patch for the exact same failing snapshot')
+    policy.add_argument('--review-only', action='store_const', const='review', dest='repair_policy',
+                        help='request user review when this check fails')
     witness = declare.add_mutually_exclusive_group(required=True)
     witness.add_argument('--action', help='sequence or contract:<session-id> composition')
     witness.add_argument('--test', nargs=argparse.REMAINDER,
@@ -195,10 +204,10 @@ def main():
     event = commands.add_parser('event', help='recheck contracts subscribed to an event')
     event.add_argument('topic')
     event.add_argument('--id', help='upstream delivery identifier for deduplication')
-    event.add_argument('--repair', action='store_true', help='propose an isolated, independently verified Codex repair')
+    event.add_argument('--repair', action='store_true', help='propose an isolated, independently verified repair')
     watch = commands.add_parser('watch', help='recheck contracts when their declared inputs change')
     watch.add_argument('--interval', type=float, default=1.0, help='poll interval in seconds')
-    watch.add_argument('--repair', action='store_true', help='propose an isolated, independently verified Codex repair')
+    watch.add_argument('--repair', action='store_true', help='propose an isolated, independently verified repair')
     args = parser.parse_args()
     session = args.session or (os.environ.get('CODEX_THREAD_ID') if args.codex else None)
     try:
@@ -229,13 +238,15 @@ def archive_command(run, args):
     ledger = run.ledger
     before = rows(ledger)
     if args.verb == 'declare':
+        repair = (shlex.split(args.repair_command)
+                  if args.repair_command is not None else args.repair_policy)
         if args.test is not None:
             if not args.name:
                 raise ValueError('Give the standing regression a stable --name before --test')
             definition = {
                 'claim': args.claim, 'test': args.test, 'requires': args.requires,
                 'uses_evidence_from': args.uses_evidence_from, 'inputs': args.input,
-                'cache': args.cache, 'on': args.on,
+                'cache': args.cache, 'on': args.on, 'repair': repair,
             }
             if args.verifier_inputs is not None:
                 definition['verifier_inputs'] = args.verifier_inputs
@@ -246,7 +257,7 @@ def archive_command(run, args):
             if action != 'sequence' and not action.startswith('contract:'):
                 raise ValueError('Use --name and --test to declare a unit or behavioral regression')
             if (args.name or args.requires or args.uses_evidence_from or args.input or args.cache or args.on
-                    or args.verifier_inputs is not None):
+                    or args.verifier_inputs is not None or repair is not None):
                 raise ValueError('Standing test declaration flags require --test')
         command = ['declare', args.claim, '--action', action, '--no-drive']
         if args.parent:

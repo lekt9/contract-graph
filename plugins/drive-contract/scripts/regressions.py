@@ -13,7 +13,7 @@ import shlex
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
-from typing import Optional
+from typing import Optional, Union
 
 
 WITNESS_PREFIX = 'DRIVE_CONTRACT_REGRESSION='
@@ -33,6 +33,7 @@ class Contract:
     cache: bool = False
     on: tuple = ()
     verifier_inputs: Optional[tuple] = None
+    repair: Optional[Union[str, tuple]] = None
 
     @property
     def prerequisites(self):
@@ -45,6 +46,8 @@ class Contract:
                 data[key] = value
         if self.verifier_inputs is not None:
             data['verifier_inputs'] = self.verifier_inputs
+        if self.repair is not None:
+            data['repair'] = self.repair
         return data
 
 
@@ -74,16 +77,22 @@ def read_contract(project, path):
     return parse_contract(path.stem, json.loads(path.read_text()))
 
 
+def command_argv(value):
+    return (isinstance(value, list) and bool(value)
+            and all(isinstance(arg, str) and '\0' not in arg for arg in value)
+            and bool(value[0].strip()))
+
+
 def parse_contract(name, data):
-    fields = {'claim', 'test', 'requires', 'uses_evidence_from', 'inputs', 'cache', 'on', 'verifier_inputs'}
+    fields = {'claim', 'test', 'requires', 'uses_evidence_from', 'inputs', 'cache', 'on',
+              'verifier_inputs', 'repair'}
     if not isinstance(data, dict) or set(data) - fields:
         raise ValueError(f'{name} contains an invalid contract definition')
     claim = data.get('claim')
     test = data.get('test')
     if not isinstance(claim, str) or not claim.strip():
         raise ValueError(f'{name} must name the behavior in claim')
-    if (not isinstance(test, list) or not test or not test[0]
-            or not all(isinstance(arg, str) and '\0' not in arg for arg in test)):
+    if not command_argv(test):
         raise ValueError(f'{name} must supply a test command as a nonempty argv array')
     values = {}
     for key in ('requires', 'uses_evidence_from', 'inputs', 'on', 'verifier_inputs'):
@@ -104,7 +113,12 @@ def parse_contract(name, data):
         raise ValueError(f'{name} cache must be a boolean and true requires declared inputs')
     if any(not EVENT_PATTERN.fullmatch(event) for event in values['on']):
         raise ValueError(f'{name} on must contain event names such as schema.updated')
-    return Contract(name, claim, tuple(test), cache=cache, **values)
+    repair = data.get('repair')
+    if command_argv(repair):
+        repair = tuple(repair)
+    elif repair is not None and repair not in ('recall', 'review'):
+        raise ValueError(f'{name} repair must be a command argv array, "recall", or "review"')
+    return Contract(name, claim, tuple(test), cache=cache, repair=repair, **values)
 
 
 def order(contracts, targets=()):
@@ -209,6 +223,10 @@ def definition_digest(contract):
         definition.extend((contract.uses_evidence_from, contract.inputs, contract.cache))
     if contract.on:
         definition.append({'on': contract.on})
+    if contract.verifier_inputs is not None:
+        definition.append({'verifier_inputs': contract.verifier_inputs})
+    if contract.repair is not None:
+        definition.append({'repair': contract.repair})
     return hashlib.sha256(json.dumps(definition).encode()).hexdigest()
 
 

@@ -1,0 +1,12 @@
+{
+  "claim": "The repair event uses verified commands and exact-snapshot recall before the agent and honors review-only failures",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_repair_policy"
+  ],
+  "requires": [
+    "isolated-repair"
+  ]
+}

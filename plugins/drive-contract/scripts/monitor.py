@@ -21,6 +21,8 @@ import repair as repair_runner
 
 FILES_CHANGED = 'files.changed'
 DELIVERY_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,159}')
+MAX_ATTEMPTS = 3
+MEMORY_FILE = 'verified-repairs.json'
 
 
 @contextmanager
@@ -74,42 +76,101 @@ def check_selection(project, contracts):
     return regressions.check(project, plan, whole_workspace=False)
 
 
-def run_repair(project, path, receipt, lock_fd):
-    job = repair_runner.RepairWorkspace(project, path.stem)
+def repair_memory(path):
+    try:
+        return read_state(path)
+    except (OSError, ValueError) as error:
+        print(f'Repair memory unavailable: {error}', file=sys.stderr, flush=True)
+        return {}
+
+
+def prepare_repair(job, path, receipt):
     state = receipt['repair']
-    print(f'Repair job {path.stem} in {job.candidate}', flush=True)
-    if state['state'] == 'preparing':
-        if 'base' not in state:
-            state.update(base=job.pin_base(), worktree=str(job.candidate), attempts=0)
-            write_state(path, receipt)
-        with job.verification_checkout(state['base']) as baseline:
-            selection = regressions.order(regressions.load(baseline), receipt['checks'])
-            if {contract.name: regressions.definition_digest(contract) for contract in selection} != state['definitions']:
-                raise ValueError('Contract definitions changed before the repair base was pinned')
-            patterns = set()
-            for contract in selection:
-                if contract.verifier_inputs is None:
-                    raise ValueError(f'Declare verifier inputs or an inline verifier for {contract.name}')
-                patterns.update(contract.verifier_inputs)
-            state['verifier_inputs'] = sorted(patterns)
-            state['verifier_files'] = repair_runner.verifier_files(baseline, state['verifier_inputs'], strict=True)
-            receipt['baseline'] = check_selection(baseline, selection)
-        if receipt['baseline'] != receipt['results']:
-            state.update(state='not-reproduced')
-            return
+    if 'base' not in state:
+        state.update(base=job.pin_base(), worktree=str(job.candidate), attempts=0)
+        write_state(path, receipt)
+    with job.verification_checkout(state['base']) as baseline:
+        selection = regressions.order(regressions.load(baseline), receipt['checks'])
+        if {contract.name: regressions.definition_digest(contract) for contract in selection} != state['definitions']:
+            raise ValueError('Contract definitions changed before the repair base was pinned')
+        patterns = set()
+        for contract in selection:
+            if contract.verifier_inputs is None:
+                raise ValueError(f'Declare verifier inputs or an inline verifier for {contract.name}')
+            patterns.update(contract.verifier_inputs)
+        state['verifier_inputs'] = sorted(patterns)
+        state['verifier_files'] = repair_runner.verifier_files(baseline, state['verifier_inputs'], strict=True)
+        receipt['baseline'] = check_selection(baseline, selection)
+    if receipt['baseline'] != receipt['results']:
+        state.update(state='not-reproduced')
+        return
+
+    failures = [contract for contract in selection if receipt['baseline'][contract.name] == 'FAIL']
+    state['review_contracts'] = [contract.name for contract in selection if contract.repair == 'review']
+    state['commands'] = list(dict.fromkeys(contract.repair for contract in failures
+                                           if isinstance(contract.repair, tuple)))
+    state['methods'] = ['agent']
+    if state['commands']:
+        state['methods'].insert(0, 'command')
+    if failures and all(contract.repair == 'recall' for contract in failures):
+        key = job.recall_key(state['base'], receipt['baseline'], state['verifier_files'])
+        state['recall_key'] = key
+        entry = repair_memory(job.directory.parent.parent / MEMORY_FILE).get(key)
+        if isinstance(entry, dict):
+            state['recalled'] = entry
+            state['methods'].insert(0, 'recall')
+    state.update(state='resetting', method=state['methods'].pop(0))
+    write_state(path, receipt)
+
+
+def start_candidate(job, path, receipt, lock_fd):
+    state = receipt['repair']
+    method = state.setdefault('method', 'agent')
+    if state['state'] == 'resetting':
         job.checkout(job.candidate, state['base'])
         state.update(state='ready')
         write_state(path, receipt)
 
-    if state['state'] in {'ready', 'running'}:
-        state.update(state='running', attempts=state['attempts'] + 1)
+    if method == 'recall':
+        # Reset an interrupted replay before retrying the same atomic patch.
+        if state['state'] == 'running':
+            job.checkout(job.candidate, state['base'])
+        state.update(state='running')
         write_state(path, receipt)
+        try:
+            applied = job.apply_recalled(state['recalled'])
+        except (OSError, ValueError):
+            applied = False
+        state.update(state='snapshotting' if applied else 'recall-unavailable')
+        return
+
+    if state['attempts'] >= MAX_ATTEMPTS:
+        state.update(state='attempt-limit')
+        return
+    # Only the agent resumes partial edits. An interrupted command starts clean.
+    if method == 'command' and state['state'] == 'running':
+        job.checkout(job.candidate, state['base'])
+    state.update(state='running', attempts=state['attempts'] + 1)
+    if method == 'agent':
+        state['model_calls'] = state.get('model_calls', 0) + 1
+    write_state(path, receipt)
+    if method == 'command':
+        for command in state['commands']:
+            print(f'Repair command {command[0]}', flush=True)
+            result = repair_runner.run_process(job.candidate, command, lock_fd)
+            state['command_result'] = result
+            if result != {'state': 'exited', 'exit': 0}:
+                state.update(state='command-failed')
+                return
+        state.update(state='snapshotting')
+    else:
         worker = repair_runner.launch(job.candidate, path, state['contracts'], lock_fd)
-        if worker['state'] == 'launch-failed':
-            state.update(state='launch-failed', worker=worker)
-            return
-        state.update(state='snapshotting', worker=worker)
-        write_state(path, receipt)
+        state.update(state='launch-failed' if worker['state'] == 'launch-failed' else 'snapshotting',
+                     worker=worker)
+
+
+def verify_candidate(job, path, receipt):
+    state = receipt['repair']
 
     if state['state'] == 'snapshotting':
         state.update(state='verifying', candidate=job.snapshot(job.candidate, state['base']))
@@ -132,11 +193,48 @@ def run_repair(project, path, receipt, lock_fd):
             if repair_runner.verifier_files(verification, state['verifier_inputs']) != files:
                 raise ValueError('Pinned verifier files changed during the recheck')
         verdict = 'verified' if all(status == 'PASS' for status in receipt['recheck'].values()) else 'failed-verification'
+        review = [name for name in state.get('review_contracts', ()) if receipt['recheck'][name] == 'FAIL']
+        if review:
+            verdict = 'review-required'
+            state['review'] = review
         state.update(state=verdict)
         write_state(path, receipt)
 
+
+def run_repair(project, path, receipt, lock_fd):
+    job = repair_runner.RepairWorkspace(project, path.stem)
+    state = receipt['repair']
+    print(f'Repair job {path.stem} in {job.candidate}', flush=True)
+    if state['state'] == 'preparing':
+        prepare_repair(job, path, receipt)
+
+    while True:
+        if state['state'] in {'resetting', 'ready', 'running'}:
+            start_candidate(job, path, receipt, lock_fd)
+            write_state(path, receipt)
+        if state['state'] in {'snapshotting', 'verifying'}:
+            verify_candidate(job, path, receipt)
+        if (state['state'] not in {'recall-unavailable', 'command-failed', 'no-patch', 'failed-verification'}
+                or not state.get('methods')):
+            break
+        record = {key: state.pop(key) for key in ('method', 'state', 'candidate', 'command_result') if key in state}
+        if 'recheck' in receipt:
+            record['recheck'] = receipt.pop('recheck')
+        state.setdefault('history', []).append(record)
+        state.update(state='resetting', method=state['methods'].pop(0))
+        write_state(path, receipt)
+
     if state['state'] == 'verified':
-        state['patch'] = job.save_patch(job.diff(state['base'], state['candidate']))
+        diff = job.diff(state['base'], state['candidate'])
+        state['patch'] = job.save_patch(diff)
+        if 'recall_key' in state and state.get('method') != 'recall':
+            memory_path = project / '.contract-runs' / MEMORY_FILE
+            memory = repair_memory(memory_path)
+            memory[state['recall_key']] = {'event': path.stem, 'digest': hashlib.sha256(diff).hexdigest()}
+            try:
+                write_state(memory_path, memory)
+            except (OSError, ValueError) as error:
+                print(f'Could not record verified repair: {error}', file=sys.stderr, flush=True)
         print(f"Verified repair patch {state['patch']}", flush=True)
 
 
@@ -155,7 +253,7 @@ def settle_repair(project, path, receipt, lock_fd, incidents_path, incidents):
             incidents.pop(name, None)
     print(f"Repair {state['state']}. Receipt {path}", flush=True)
     exit_code = 2 if 'recheck_error' in receipt else int(state['state'] != 'verified')
-    receipt.update(state='completed', exit=exit_code)
+    receipt.update(state='completed', exit=exit_code, finished=datetime.now(timezone.utc).isoformat())
     write_state(incidents_path, incidents)
     write_state(path, receipt)
     return exit_code
@@ -224,7 +322,11 @@ def run_event(project, topic, *, delivery=None, repair=False, file_changes=None)
                 incidents.pop(name, None)
         failures = [name for name, status in results.items() if status == 'FAIL']
         new = [name for name in failures if name not in incidents]
-        if repair and new:
+        review = [name for name in failures if contracts[name].repair == 'review']
+        if repair and review:
+            receipt['repair'] = {'state': 'review-required', 'contracts': review}
+            print(f'Review required for {", ".join(review)}', flush=True)
+        elif repair and new:
             receipt.update(state='repairing', repair={
                 'state': 'preparing',
                 'contracts': new,
@@ -233,11 +335,11 @@ def run_event(project, topic, *, delivery=None, repair=False, file_changes=None)
             write_state(path, receipt)
             return settle_repair(project, path, receipt, lock_fd, incidents_path, incidents)
         if repair:
-            if failures:
+            if failures and 'repair' not in receipt:
                 receipt['repair'] = {'state': 'already-attempted', 'contracts': failures}
             write_state(incidents_path, incidents)
         exit_code = int(any(status != 'PASS' for status in results.values()))
-        receipt.update(state='completed', exit=exit_code)
+        receipt.update(state='completed', exit=exit_code, finished=datetime.now(timezone.utc).isoformat())
         write_state(path, receipt)
         return exit_code
 

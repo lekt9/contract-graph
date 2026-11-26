@@ -48,7 +48,9 @@ Invoke the runner with `--project /path/to/project` before the command when work
 | `event schema.published --id delivery-42` | Deliver a named event and deduplicate retries with the same ID |
 | `view --open` | Open the live graph and task list in a local browser tab |
 
-Use `--repair` on `watch` or `event` to enable Codex repair dispatch. An event run includes matching contracts, their downstream dependents, and the prerequisites needed to run that selection. A failing prerequisite blocks its dependents. The runner pins the selected verifiers and publishes a patch only after a fresh independent recheck passes. Redeliver the same event ID to resume interrupted work.
+Use `--repair` on `watch` or `event` to propose a patch from a declared command, a previously verified repair, or Codex. A review-only contract can stop dispatch. An event run includes matching contracts, their downstream dependents, and the prerequisites needed for that selection. A failing prerequisite blocks its dependents. The runner pins the selected verifiers and emits a patch for review after a fresh recheck passes. Redeliver the same event ID to resume interrupted work.
+
+Try the [Unbrowse SDK repair demo](docs/monitoring.md#try-the-unbrowse-sdk-repair-demo) on a scratch copy of a real revision.
 
 ## How it connects to an agent
 

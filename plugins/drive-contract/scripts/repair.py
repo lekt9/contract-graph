@@ -1,6 +1,8 @@
 """Prepare an isolated candidate and verify its exact Git snapshot."""
 
 from contextlib import contextmanager
+import hashlib
+import json
 import os
 from pathlib import Path
 import shlex
@@ -31,12 +33,12 @@ class RepairWorkspace:
                 raise ValueError(f'Repair state must be local to the project: {path}')
             path.mkdir(mode=0o700, exist_ok=True)
 
-    def git(self, project, *args, index=None):
+    def git(self, project, *args, index=None, data=None):
         env = {name: value for name, value in os.environ.items() if name not in GIT_WORKSPACE_ENV}
         if index is not None:
             env['GIT_INDEX_FILE'] = str(index)
         command = ['git', '-c', 'core.hooksPath=/dev/null', *args]
-        result = subprocess.run(command, cwd=project, env=env, capture_output=True, check=False)
+        result = subprocess.run(command, cwd=project, env=env, input=data, capture_output=True, check=False)
         if result.returncode:
             detail = os.fsdecode(result.stderr).strip()
             raise ValueError(f'Git {args[0]} failed in {project}: {detail}')
@@ -47,7 +49,11 @@ class RepairWorkspace:
         with TemporaryDirectory(dir=self.directory) as scratch:
             index = Path(scratch) / 'index'
             self.git(project, 'read-tree', parent, index=index)
-            self.git(project, 'add', '-A', '--', '.', ':(exclude,top).contract-runs', index=index)
+            files = self.git(project, 'ls-files', '-z', '--cached', '--others', '--exclude-standard',
+                             '--', '.', ':(exclude,top).contract-runs', index=index)
+            if files:
+                self.git(project, '--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-',
+                         '--pathspec-file-nul', index=index, data=files)
             self.git(project, 'rm', '--cached', '-rf', '--ignore-unmatch', '--', '.contract-runs', index=index)
             tree = self.git(project, 'write-tree', index=index).decode().strip()
         entries = self.git(project, 'ls-tree', '-r', '-z', tree).split(b'\0')
@@ -84,6 +90,25 @@ class RepairWorkspace:
         return self.git(self.project, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--binary',
                         '--full-index', base, candidate, '--')
 
+    def recall_key(self, base, results, verifier_files):
+        tree = self.git(self.project, 'rev-parse', f'{base}^{{tree}}').decode().strip()
+        payload = ['exact-tree-v1', tree, results, verifier_files]
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+    def apply_recalled(self, entry):
+        event = entry.get('event', '')
+        if not isinstance(event, str) or len(event) != 64 or any(c not in '0123456789abcdef' for c in event):
+            return False
+        source = self.directory.parent / event
+        patch = source / 'candidate.patch'
+        if source.is_symlink() or patch.is_symlink() or not patch.is_file():
+            return False
+        diff = patch.read_bytes()
+        if hashlib.sha256(diff).hexdigest() != entry.get('digest'):
+            return False
+        self.git(self.candidate, 'apply', '--index', '--whitespace=nowarn', '-', data=diff)
+        return True
+
     def save_patch(self, diff):
         with TemporaryDirectory(dir=self.directory) as scratch:
             temporary = Path(scratch) / 'candidate.patch'
@@ -114,10 +139,14 @@ def launch(project, receipt_path, failures, lock_fd):
         f'Reproduce and verify the regression with this command: {check}. '
         'Report the change and check results. Leave commits, pushes and deployment to the user.'
     )
-    env = {name: value for name, value in os.environ.items()
-           if name not in GIT_WORKSPACE_ENV and name != 'CODEX_THREAD_ID'}
     command = ['codex', '--ask-for-approval', 'never', 'exec',
                '--sandbox', 'workspace-write', '--cd', str(project), '-']
+    return run_process(project, command, lock_fd, prompt=prompt)
+
+
+def run_process(project, command, lock_fd, *, prompt=None):
+    env = {name: value for name, value in os.environ.items()
+           if name not in GIT_WORKSPACE_ENV and name != 'CODEX_THREAD_ID'}
 
     def interrupt(_signum, _frame):
         raise KeyboardInterrupt
@@ -126,10 +155,11 @@ def launch(project, receipt_path, failures, lock_fd):
     previous = signal.signal(signal.SIGTERM, interrupt)
     try:
         try:
-            process = subprocess.Popen(command, cwd=project, env=env, stdin=subprocess.PIPE, text=True,
+            stdin = subprocess.PIPE if prompt is not None else subprocess.DEVNULL
+            process = subprocess.Popen(command, cwd=project, env=env, stdin=stdin, text=True,
                                        start_new_session=True, pass_fds=(lock_fd,))
         except OSError as error:
-            print(f'Could not start Codex: {error}', file=sys.stderr, flush=True)
+            print(f'Could not start {command[0]}: {error}', file=sys.stderr, flush=True)
             return {'state': 'launch-failed', 'error': str(error)}
         try:
             process.communicate(prompt, timeout=REPAIR_TIMEOUT)
