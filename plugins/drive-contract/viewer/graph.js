@@ -20,12 +20,16 @@ const statuses = {
   active: ['Active', 'var(--blue)'], pending: ['Pending', 'var(--muted)'],
   unchecked: ['Unchecked', 'var(--muted)'], rejected: ['Rejected', 'var(--red)'],
   merged: ['Superseded', 'var(--violet)'],
+  checking: ['Checking', 'var(--blue)'], repairing: ['Repairing', 'var(--blue)'],
+  'no-match': ['No match', 'var(--muted)'],
 };
 const priority = ['fail', 'blocked', 'stale', 'active', 'pending', 'unchecked', 'pass', 'reused', 'satisfied', 'merged', 'rejected'];
 const hiddenEdges = new Set();
-let snapshot, fingerprint, fetchVersion = 0, selected, layout;
+let snapshot, fingerprint, fetchVersion = 0, selected, layout, runSnapshot, selectedRun;
 let sessionSelection = '';
-let view = 'map';
+const tabs = ['runs', 'map', 'list'];
+const requestedTab = location.hash.slice(1);
+let view = tabs.includes(requestedTab) ? requestedTab : 'map';
 let zoom = 1, originX = 0, originY = 0;
 
 function element(tag, className, text) {
@@ -45,9 +49,9 @@ function status(node) {
   return statuses[node.status] || [node.status, 'var(--muted)'];
 }
 
-function badge(node) {
+function badge(node, caption) {
   const [label, color] = status(node);
-  const item = element('span', 'status', label);
+  const item = element('span', 'status', caption ?? label);
   item.style.setProperty('--node-color', color);
   return item;
 }
@@ -269,20 +273,96 @@ function drawLegend(edges) {
     }));
 }
 
+function runBadge(outcome) {
+  const labels = { pass: 'Passed', fail: 'Failed' };
+  return badge({ status: outcome }, labels[outcome]);
+}
+
+function drawRunReceipt(run) {
+  const detail = byId('run-detail');
+  detail.hidden = !run;
+  detail.replaceChildren();
+  if (!run) return;
+
+  const summary = element('div', 'run-summary');
+  summary.append(runBadge(run.outcome), element('h3', '', run.topic));
+  const facts = element('div', 'run-facts');
+  facts.append(detailRow('Delivery', run.delivery), detailRow('Started', new Date(run.started).toLocaleString()));
+  if (run.finished) facts.append(detailRow('Finished', new Date(run.finished).toLocaleString()));
+  if (run.repair) facts.append(detailRow('Repair', run.repair.replaceAll('-', ' ')));
+
+  const checks = element('div', 'run-checks');
+  const passCount = run.checks.filter(check => check.status === 'PASS').length;
+  const checkHeading = element('div', 'run-check-heading');
+  checkHeading.append(element('h4', '', 'Contract checks'));
+  if (run.checks.length) checkHeading.append(element('span', 'muted', `${passCount} of ${run.checks.length} passed`));
+  checks.append(checkHeading);
+  if (!run.checks.length) checks.append(element('p', 'muted', 'No contracts subscribed to this event.'));
+  for (const check of run.checks) {
+    const row = element('button', 'run-check');
+    row.type = 'button';
+    row.dataset.check = check.name;
+    const title = element('span', 'run-check-name', check.name);
+    if (run.triggers.includes(check.name)) title.append(element('small', '', 'Triggered by this event'));
+    if (check.initial) title.append(element('small', '', `Initial result · ${check.initial.toLowerCase()}`));
+    const arrow = element('span', 'run-arrow', '↗');
+    arrow.setAttribute('aria-hidden', 'true');
+    row.append(title, runBadge(check.status?.toLowerCase() || 'pending'), arrow);
+    row.addEventListener('click', async () => {
+      selected = `test:${check.name}`;
+      sessionSelection = 'standing';
+      byId('search').value = '';
+      await setView('list');
+      if (view === 'list' && selected) choose(selected, true);
+    });
+    checks.append(row);
+  }
+  const receipt = element('div', 'run-source');
+  receipt.append(detailRow('Receipt', run.receipt, 'code'));
+  detail.append(summary, facts, checks, receipt);
+}
+
+function drawRuns() {
+  if (!runSnapshot) return;
+  const { runs } = runSnapshot;
+  byId('run-count').textContent = runs.length === 30 ? 'Latest 30' : String(runs.length);
+  if (!runs.some(run => run.id === selectedRun)) selectedRun = runs[0]?.id;
+  const focused = document.activeElement.dataset;
+  const list = byId('run-list');
+  list.replaceChildren();
+  if (!runs.length) list.append(element('p', 'empty', 'Runs appear when a named event or file watcher checks this project.'));
+  for (const run of runs) {
+    const item = element('button', 'run-item');
+    item.type = 'button';
+    item.dataset.runId = run.id;
+    item.setAttribute('aria-pressed', run.id === selectedRun);
+    const label = element('span', 'run-label', run.topic);
+    label.append(element('small', 'run-delivery', run.delivery),
+      element('small', '', new Date(run.started).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })));
+    item.append(label, runBadge(run.outcome));
+    item.addEventListener('click', () => { selectedRun = run.id; drawRuns(); });
+    list.append(item);
+  }
+  drawRunReceipt(runs.find(run => run.id === selectedRun));
+  if (focused.runId) [...list.children].find(item => item.dataset.runId === focused.runId)?.focus();
+  if (focused.check) [...byId('run-detail').querySelectorAll('[data-check]')].find(item => item.dataset.check === focused.check)?.focus();
+}
+
+function showTab() {
+  for (const tab of tabs) byId(`${tab}-view`).setAttribute('aria-pressed', view === tab);
+  byId('runs-workspace').hidden = view !== 'runs';
+  byId('graph-workspace').hidden = view === 'runs';
+  byId('graph-tools').hidden = view === 'runs';
+}
+
 function render() {
   if (!snapshot) return;
   const query = byId('search').value.trim().toLowerCase();
   const nodes = snapshot.nodes.filter(node => (node.claim + ' ' + node.name).toLowerCase().includes(query));
   const ids = new Set(nodes.map(node => node.id));
   const edges = snapshot.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target) && !hiddenEdges.has(edge.kind));
-  const warnings = byId('warnings');
-  warnings.textContent = snapshot.warnings.join('\n');
-  warnings.hidden = !warnings.textContent;
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   byId('counts').textContent = `${plural(nodes.length, 'contract')} · ${plural(edges.length, 'relationship')}`;
-  byId('project').textContent = snapshot.project;
-  byId('map-view').setAttribute('aria-pressed', view === 'map');
-  byId('list-view').setAttribute('aria-pressed', view === 'list');
   byId('map-panel').hidden = view !== 'map' || !nodes.length;
   byId('zoom').hidden = byId('map-panel').hidden;
   byId('list-panel').hidden = view !== 'list' || !nodes.length;
@@ -327,39 +407,52 @@ function applySnapshot(data) {
   }
 }
 
-async function update(selection = '') {
+async function update() {
   const request = ++fetchVersion;
+  const route = view === 'runs' ? './runs' : `./graph${sessionSelection ? `?session=${encodeURIComponent(sessionSelection)}` : ''}`;
+  const warnings = byId('warnings');
   try {
-    const response = await fetch(`./graph${selection ? `?session=${encodeURIComponent(selection)}` : ''}`, { cache: 'no-store' });
+    const response = await fetch(route, { cache: 'no-store' });
     const data = await response.json();
     if (request !== fetchVersion) return;
-    if (!response.ok) throw new Error(data.error || 'Could not read the graph.');
+    if (!response.ok) throw new Error(data.error || 'Could not read the project.');
     byId('connection-dot').dataset.live = 'true';
     byId('connection-label').textContent = 'Live';
-    const key = JSON.stringify(data);
+    byId('project').textContent = data.project;
+    warnings.textContent = data.warnings.join('\n');
+    warnings.hidden = !warnings.textContent;
+    const key = `${route}:${JSON.stringify(data)}`;
     if (key !== fingerprint) {
       fingerprint = key;
-      applySnapshot(data);
+      if (view === 'runs') {
+        runSnapshot = data;
+        drawRuns();
+      } else applySnapshot(data);
     }
   } catch (error) {
     if (request !== fetchVersion) return;
     byId('connection-dot').dataset.live = 'false';
-    byId('connection-label').textContent = snapshot ? 'Update unavailable' : 'Unable to load';
-    const warnings = byId('warnings');
+    byId('connection-label').textContent = snapshot || runSnapshot ? 'Update unavailable' : 'Unable to load';
     warnings.textContent = error.message;
     warnings.hidden = false;
     fingerprint = undefined;
   }
 }
 
-byId('map-view').addEventListener('click', () => { view = 'map'; render(); });
-byId('list-view').addEventListener('click', () => { view = 'list'; render(); });
+function setView(next) {
+  view = next;
+  history.replaceState(null, '', `#${view}`);
+  showTab();
+  if (view !== 'runs') render();
+  return update();
+}
+for (const tab of tabs) byId(`${tab}-view`).addEventListener('click', () => setView(tab));
 byId('search').addEventListener('input', render);
 byId('sessions').addEventListener('change', event => {
   sessionSelection = event.target.value;
   selected = undefined;
   zoom = 1; originX = 0; originY = 0;
-  update(sessionSelection);
+  update();
 });
 function scale(factor) {
   zoom = Math.max(.7, Math.min(4, zoom * factor));
@@ -383,7 +476,8 @@ map.addEventListener('pointermove', event => {
   zoomMap();
 });
 map.addEventListener('lostpointercapture', () => { drag = undefined; map.classList.remove('dragging'); });
+showTab();
 update();
 setInterval(() => {
-  if (!document.hidden) update(sessionSelection);
+  if (!document.hidden) update();
 }, 1800);

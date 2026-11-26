@@ -41,3 +41,5 @@ Start a fresh session and invoke `/drive-contract:drive <outcome>`. The archived
 ## Live browser view
 
 From a project, use `view --open` to open the read-only local viewer. Switch between the **Neuron map** and **Task list** and pick a session or the standing graph. Select a contract to inspect its claim, evidence, last check, and incoming or outgoing links. Filter for prerequisites, evidence use, containment, blockers and related session relationships. The view refreshes as check history and the session ledger change. Stop the viewer process with Ctrl+C.
+
+Open `view --tab runs --open` to start on **Runs**. The viewer lists up to 30 recent event deliveries, including file watcher events. Select a delivery to see its result, triggered contracts, individual checks, and receipt path. Select a check to open the corresponding standing contract. The viewer reads the local receipts as the runner updates them.

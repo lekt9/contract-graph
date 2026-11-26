@@ -199,8 +199,9 @@ def main():
     check.add_argument('names', nargs='*')
     commands.add_parser('graph').add_argument('names', nargs='*')
     commands.add_parser('remove').add_argument('name')
-    view = commands.add_parser('view', help='open the live contract graph and task list')
+    view = commands.add_parser('view', help='open workflow runs, the contract graph and the task list')
     view.add_argument('--open', action='store_true', help='open the viewer in your browser')
+    view.add_argument('--tab', choices=('runs', 'map', 'list'), default='map', help='view to open first')
     event = commands.add_parser('event', help='recheck contracts subscribed to an event')
     event.add_argument('topic')
     event.add_argument('--id', help='upstream delivery identifier for deduplication')
@@ -219,7 +220,7 @@ def main():
             return watch_files(project, interval=args.interval, repair=args.repair)
         if args.verb == 'view':
             from viewer import serve
-            return serve(args.project.resolve(strict=True), session=session, open_browser=args.open)
+            return serve(args.project.resolve(strict=True), session=session, open_browser=args.open, tab=args.tab)
         if args.verb in {'check', 'graph', 'remove'}:
             return project_command(args.project.resolve(strict=True), args, session)
         if not session:

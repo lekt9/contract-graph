@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Contract graph</title>
+  <title>Drive Contract</title>
   <link rel="stylesheet" href="./graph.css">
   <script src="./graph.js" defer></script>
 </head>
@@ -11,17 +11,18 @@
   <header class="masthead">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      <div><p id="project">Drive Contract</p><h1>Contract graph</h1></div>
+      <div><p id="project"></p><h1>Drive Contract</h1></div>
     </div>
     <div class="connection"><span id="connection-dot"></span><span id="connection-label" role="status">Connecting</span></div>
   </header>
   <main>
     <div class="toolbar">
       <div class="view-toggle" role="group" aria-label="View">
+        <button id="runs-view" aria-pressed="false">Runs</button>
         <button id="map-view" aria-pressed="true">Neuron map</button>
         <button id="list-view" aria-pressed="false">Task list</button>
       </div>
-      <div class="tools">
+      <div class="tools" id="graph-tools">
         <label class="sr-only" for="search">Find a contract</label>
         <input id="search" type="search" placeholder="Find a contract" autocomplete="off">
         <label class="sr-only" for="sessions">Contract session</label>
@@ -29,7 +30,7 @@
       </div>
     </div>
     <p id="warnings" class="warnings" role="status" hidden></p>
-    <div class="workspace">
+    <div class="workspace" id="graph-workspace">
       <section class="surface" aria-label="Contracts">
         <div class="surface-head">
           <div><p class="section-label">Contracts</p><span id="counts">Loading…</span></div>
@@ -54,6 +55,19 @@
         <div id="detail"><p class="muted">Select a contract to inspect it.</p></div>
       </aside>
     </div>
+    <section id="runs-workspace" aria-label="Workflow runs" hidden>
+      <div class="run-intro">
+        <h2>Workflow runs</h2>
+        <p>Inspect the checks and evidence recorded for each event.</p>
+      </div>
+      <div class="run-workspace">
+        <section class="surface" aria-labelledby="run-list-title">
+          <div class="surface-head"><h3 id="run-list-title">Recent events</h3><span class="muted" id="run-count"></span></div>
+          <div id="run-list"><p class="empty">Loading event receipts…</p></div>
+        </section>
+        <section class="surface run-receipt" aria-label="Run receipt" id="run-detail" hidden></section>
+      </div>
+    </section>
   </main>
 </body>
 </html>

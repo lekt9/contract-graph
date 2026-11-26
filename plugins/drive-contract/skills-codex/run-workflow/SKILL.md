@@ -13,3 +13,5 @@ Read the project's skill or README for its workflow entry point, receipt states,
 4. For a child run, allocate a stable child ID within the parent's recorded budget and approval limits. Use the app's explicit evidence reference for the next occurrence. A completed round can have an outcome that calls for another experiment.
 
 For the Unbrowse pilot, see the GTM Ads project's `loop-run` command. It takes a round file, then accepts a first-call report and an approval as they become available. Its video promotion check uses `GTM_CONTRACT_DRIVER`. A subsequent round carries the prior round and report IDs in `previous`.
+
+When the user asks to see the harness, run `python3 <driver> --codex --project <root> view --tab runs --open` and share the printed local URL. Runs displays Contract Drive's event deliveries and check receipts. The application's run command provides its own current state and receipts.
