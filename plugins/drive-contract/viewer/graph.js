@@ -419,6 +419,10 @@ async function update() {
     byId('connection-dot').dataset.live = 'true';
     byId('connection-label').textContent = 'Live';
     byId('project').textContent = data.project;
+    const preview = byId('product-preview');
+    preview.hidden = !data.productPreview;
+    if (data.productPreview) preview.href = data.productPreview;
+    else preview.removeAttribute('href');
     warnings.textContent = data.warnings.join('\n');
     warnings.hidden = !warnings.textContent;
     const key = `${route}:${JSON.stringify(data)}`;

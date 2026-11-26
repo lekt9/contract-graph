@@ -216,6 +216,25 @@ def summarize_run(project, path, receipt):
     }
 
 
+def product_preview(project):
+    directory = project / '.contract-runs'
+    path = directory / 'product-preview.json'
+    if directory.is_symlink() or path.is_symlink() or not path.is_file():
+        return None
+    try:
+        with path.open('rb') as source:
+            record = json.loads(source.read(4097))
+        url = record['url']
+        if not isinstance(url, str) or len(url) > 2048 or any(char.isspace() or ord(char) < 32 for char in url):
+            return None
+        parsed = urlsplit(url)
+        if parsed.scheme == 'http' and parsed.port and parsed.netloc == f'127.0.0.1:{parsed.port}':
+            return url
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
 def serve(project, *, session=None, open_browser=False, tab='map'):
     if not project.is_dir():
         raise ValueError(f'Expected a project directory: {project}')
@@ -258,6 +277,7 @@ def serve(project, *, session=None, open_browser=False, tab='map'):
                 except (OSError, ValueError) as error:
                     self.reply(400, 'application/json', json.dumps({'error': str(error)}).encode())
                 else:
+                    data['productPreview'] = product_preview(project)
                     self.reply(200, 'application/json', json.dumps(data).encode())
             else:
                 self.reply(404, 'text/plain', b'Not found')

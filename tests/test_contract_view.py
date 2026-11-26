@@ -31,6 +31,15 @@ class ContractView(unittest.TestCase):
                     base = url.removesuffix('#runs')
                     self.assertIn('Workflow runs', self.fetch(base).decode())
                     self.assertEqual(json.loads(self.fetch(base + 'runs'))['runs'], [])
+                    state = project / '.contract-runs'
+                    state.mkdir(exist_ok=True)
+                    preview = state / 'product-preview.json'
+                    destination = 'http://127.0.0.1:4242/distribution/'
+                    preview.write_text(json.dumps({'url': destination}))
+                    for path in ['runs', 'graph']:
+                        self.assertEqual(json.loads(self.fetch(base + path))['productPreview'], destination)
+                    preview.write_text(json.dumps({'url': 'http://127.0.0.1:4242@example.com'}))
+                    self.assertIsNone(json.loads(self.fetch(base + 'runs'))['productPreview'])
 
                     def deliver(topic, delivery, exit_code):
                         result = subprocess.run([*prefix, 'event', topic, '--id', delivery],
