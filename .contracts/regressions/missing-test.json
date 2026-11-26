@@ -1,0 +1,5 @@
+{
+  "claim": "A missing test fails its standing contract until the declaration is removed",
+  "requires": ["test-declaration"],
+  "test": ["python3", "-m", "unittest", "tests.test_contract_regressions.ContractRegressions.test_missing_registered_test_fails_until_contract_is_removed"]
+}

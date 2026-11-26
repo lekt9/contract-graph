@@ -1,0 +1,36 @@
+# Command and declaration reference
+
+Run `python3 plugins/drive-contract/scripts/contract.py --help` for command syntax. Global options such as `--project`, `--codex` and `--session` go before the subcommand.
+
+## Standing definitions
+
+The filename under `.contracts/regressions/` is the contract name. Use lowercase letters and numbers, with hyphens or underscores between words.
+
+| Field | Purpose |
+| --- | --- |
+| `claim` | The guarantee in plain language |
+| `test` | An argument array for a specific unit or behavioral test |
+| `requires` | Contracts that must pass before this test executes |
+| `uses_evidence_from` | Prerequisites whose refreshed evidence also invalidates this test in affected mode |
+| `inputs` | Project-relative files or globs for file watching and optional caching |
+| `cache` | Set to `true` to reuse passing results for a deterministic check with declared inputs |
+| `on` | Named topics that initiate an event check |
+
+Use `declare "<claim>" --name <name>` to add a standing definition to a session. Repeat `--requires`, `--uses-evidence-from`, `--input` or `--on` as needed. Put them and optional `--cache` before `--test <runner> <args>`. Check in the test and its definition together.
+
+`graph [name ...]` lists prerequisites, evidence consumers, and event registrations. The runner rejects missing dependencies and cycles. `remove <name>` removes a declaration when the requirement is retired. Update its dependents in the same change.
+
+## Fresh and affected checks
+
+Use plain `check` for a full verification, including in CI. `check <name>` runs that contract and its prerequisite closure. The first full check supplies the workspace baseline used by `check --affected`. Add `--plan` to inspect the decision without running tests or altering history.
+
+A cacheable test must declare the source, tests, fixtures, configuration, and other files that affect its result. Include any relevant ignored files explicitly. The planner fingerprint includes the runner and environment. It falls back to a full run when the workspace snapshot is missing or contains changes without a declared owner. Unmatched inputs, unverifiable runners, live-service checks and checks with failed or refreshed evidence are run fresh. If inputs change during an affected run, rerun to collect current evidence.
+
+## Session lifecycle
+
+1. Declare a root with `--action sequence` when an outcome has multiple required tests. Give each child its standing test and add `--parent <id>`. Use a runnable standing test directly for a single outcome.
+2. Run `arm <root-id>`, then `iterate <id>`. Read the observed result. Run `mark <id> --proof "<what the check established and where to find it>"` when the evidence establishes the claim.
+3. Use `hold <id> --blocked-by <id> --reason "<reason>"` for an unresolved prerequisite. Use `--action contract:<id>` to reuse another session contract, `corroborate <id> <id>` to link two supporting results, and `--inhibits <id>` for a genuine conflict.
+4. Inspect the wavefront after a mark. Run fresh checks for affected claims. Iterate, judge and mark the root when its required checks settle. Use `status <id>` to read the session tree or `disarm` when progress needs a decision or external resource.
+
+The session ledger and standing history are project-local under `.contract-runs/`. The Stop hook can remind the current agent to recheck standing contracts and investigate a failure. The [event monitor](monitoring.md) is the entry point for dispatch when no agent session is active.

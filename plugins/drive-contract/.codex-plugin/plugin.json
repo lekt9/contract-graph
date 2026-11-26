@@ -1,0 +1,15 @@
+{
+  "name": "drive-contract",
+  "version": "1.5.0",
+  "description": "Run standing contracts, recheck their dependency graph after events, and dispatch verified repairs.",
+  "hooks": "./hooks/codex.json",
+  "interface": {
+    "displayName": "Drive Contract",
+    "shortDescription": "Drive contract checks, see live progress, and explore their graph.",
+    "category": "Productivity"
+  },
+  "skills": "./skills-codex/",
+  "author": {
+    "name": "Lewis Tham"
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "claim": "The Codex footer shows contract progress and blocking edges for the displayed thread",
+  "requires": ["live-graph-view"],
+  "test": ["python3", "-m", "unittest", "tests.test_contract_statusline.ContractStatusline.test_footer_uses_displayed_thread_and_renders_blockers"]
+}

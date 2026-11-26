@@ -1,0 +1,9 @@
+{
+  "claim": "Events recheck affected contracts and wake a repair agent once per unresolved failure",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_monitor"
+  ]
+}

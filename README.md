@@ -1,0 +1,57 @@
+# Contract Graph
+
+Turn a guarantee into a check, connect it to the guarantees that depend on it, and recheck that part of the graph when something changes. The runner can wake Codex when a check fails and verify the repair afterward.
+
+A contract is a JSON declaration next to a real test. An event is a reason to run it. The test result is the evidence.
+
+```mermaid
+flowchart LR
+    E[File change or named event] --> A[Schema contract]
+    A -->|Pass| B[Client contract]
+    A -->|Fail| C[Repair agent, if enabled]
+    C --> D[Fresh checks]
+    D --> A
+```
+
+## Quick start
+
+Use Python 3.9 or later and Bash on a Unix-like system. Git enables affected-check caching. An installed Codex CLI is required for automatic repair.
+
+```sh
+git clone git@github.com:lekt9/contract-graph.git
+cd contract-graph
+make check
+python3 plugins/drive-contract/scripts/contract.py graph
+```
+
+In a project, put one JSON file per standing contract in `.contracts/regressions/`. For example, a file named `schema-compatible.json` can contain this declaration.
+
+```json
+{
+  "claim": "The published schema remains compatible with the client",
+  "test": ["python3", "-m", "unittest", "tests.test_schema.SchemaTests.test_compatibility"],
+  "inputs": ["api/schema.json", "tests/test_schema.py"],
+  "on": ["schema.published"]
+}
+```
+
+Invoke the runner with `--project /path/to/project` before the command when working from another checkout.
+
+| Command | What it does |
+| --- | --- |
+| `check` | Run the full graph with fresh tests |
+| `check schema-compatible` | Run one contract and its prerequisites |
+| `check --affected --plan` | Explain which deterministic checks would run or reuse a pass |
+| `check --affected` | Reuse matching evidence where contracts opt in to caching |
+| `watch` | Watch declared input files and check the affected contracts when they change |
+| `event schema.published --id delivery-42` | Deliver a named event and deduplicate retries with the same ID |
+| `view --open` | Open the live graph and task list in a local browser tab |
+
+Use `--repair` on `watch` or `event` to enable Codex repair dispatch. An event run includes matching contracts, their downstream dependents, and the prerequisites needed to run that selection. A failing prerequisite blocks its dependents. The runner records the initial check and, when a repair is attempted, the fresh recheck.
+
+## Documentation
+
+- [Design and intuition](docs/design.md) explains the contract model, the build-cache analogy, and where the neuron analogy helps.
+- [Monitoring and repair](docs/monitoring.md) walks through a runnable example and explains delivery IDs, incidents, and operating a watcher.
+- [Command and declaration reference](docs/reference.md) covers declarations, caching, graph relationships, and session evidence.
+- [Codex and Claude Code](docs/integrations.md) covers installation, the two skills, the live viewer, and the native Codex footer.

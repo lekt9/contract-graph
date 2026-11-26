@@ -1,0 +1,16 @@
+{
+  "name": "contract-archive",
+  "interface": {
+    "displayName": "Contract Graph"
+  },
+  "plugins": [
+    {
+      "name": "drive-contract",
+      "source": {
+        "source": "local",
+        "path": "./plugins/drive-contract"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

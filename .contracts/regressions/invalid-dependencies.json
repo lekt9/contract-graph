@@ -1,0 +1,4 @@
+{
+  "claim": "Unknown dependencies and cycles fail graph validation before tests run",
+  "test": ["python3", "-m", "unittest", "tests.test_contract_regressions.ContractRegressions.test_graph_rejects_missing_dependencies_and_cycles_before_running"]
+}

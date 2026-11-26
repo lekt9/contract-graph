@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contract graph</title>
+  <link rel="stylesheet" href="./graph.css">
+  <script src="./graph.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <div><p id="project">Drive Contract</p><h1>Contract graph</h1></div>
+    </div>
+    <div class="connection"><span id="connection-dot"></span><span id="connection-label" role="status">Connecting</span></div>
+  </header>
+  <main>
+    <div class="toolbar">
+      <div class="view-toggle" role="group" aria-label="View">
+        <button id="map-view" aria-pressed="true">Neuron map</button>
+        <button id="list-view" aria-pressed="false">Task list</button>
+      </div>
+      <div class="tools">
+        <label class="sr-only" for="search">Find a contract</label>
+        <input id="search" type="search" placeholder="Find a contract" autocomplete="off">
+        <label class="sr-only" for="sessions">Contract session</label>
+        <select id="sessions"><option value="">Current or latest session</option></select>
+      </div>
+    </div>
+    <p id="warnings" class="warnings" role="status" hidden></p>
+    <div class="workspace">
+      <section class="surface" aria-label="Contracts">
+        <div class="surface-head">
+          <div><p class="section-label">Contracts</p><span id="counts">Loading…</span></div>
+          <div class="zoom" id="zoom" role="group" aria-label="Graph zoom">
+            <button id="zoom-out" aria-label="Zoom out">−</button>
+            <button id="zoom-reset" aria-label="Reset zoom">Fit</button>
+            <button id="zoom-in" aria-label="Zoom in">+</button>
+          </div>
+        </div>
+        <div class="viewport" id="map-panel">
+          <svg id="map" role="group" aria-label="Contract relationships"></svg>
+        </div>
+        <section id="list-panel" aria-label="Task list" hidden>
+          <div class="table-head" aria-hidden="true"><span>Contract</span><span>Status</span><span>Links</span></div>
+          <div id="tasks"></div>
+        </section>
+        <div class="empty" id="empty" hidden></div>
+        <div class="legend" id="legend" role="group" aria-label="Relationship filters"></div>
+      </section>
+      <aside class="inspector" aria-label="Contract details" id="inspector">
+        <p class="section-label">Contract details</p>
+        <div id="detail"><p class="muted">Select a contract to inspect it.</p></div>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

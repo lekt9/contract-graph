@@ -1,0 +1,14 @@
+{
+  "name": "local-contract-archive",
+  "owner": {
+    "name": "Lewis Tham"
+  },
+  "plugins": [
+    {
+      "name": "drive-contract",
+      "source": "./plugins/drive-contract",
+      "description": "Run standing contracts and monitor the events that affect them."
+    }
+  ],
+  "description": "Contract Graph for Claude Code."
+}
