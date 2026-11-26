@@ -66,6 +66,23 @@ class SemanticIntake(unittest.TestCase):
         self.cli(*args)
         self.assertEqual(len(json.loads(log.read_text().splitlines()[-1])), 3)
 
+    def test_match_phrases_are_searchable_without_changing_the_standing_test(self):
+        self.define('receipt', 'Order notices reach the buyer', scope='digital')
+        self.cli('declare', 'Standing checks respect declared triggers', '--name', 'watcher',
+                 '--scope', 'digital', '--match-phrase', 'Rerun a check on file changes',
+                 '--test', sys.executable, '-c', 'pass')
+        adapter = self.project / 'embed.py'
+        adapter.write_text(
+            "import json, sys\n"
+            "print(json.dumps([[1, 0] if 'file' in text else [0, 1] for text in json.load(sys.stdin)]))\n"
+        )
+        result = json.loads(self.cli('match', 'A file edit should trigger a check', '--scope', 'digital',
+                                     '--model', 'fixture-v1', '--embed', sys.executable, str(adapter)))
+        self.assertEqual(result[0]['name'], 'watcher')
+        self.assertEqual(result[0]['claim'], 'Standing checks respect declared triggers')
+        self.assertEqual(result[0]['matched_phrase'], 'Rerun a check on file changes')
+        self.assertIn('PASS watcher', self.cli('check', 'watcher'))
+
     def test_explicit_supersession_preserves_history_and_runs_only_active_contract(self):
         self.define('old', 'Require an account', 1, scope='digital', on=['checkout.updated'])
         self.assertIn('FAIL old', self.cli('check', code=1))

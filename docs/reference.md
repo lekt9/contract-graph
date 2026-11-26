@@ -17,6 +17,7 @@ The filename under `.contracts/regressions/` is the contract name. Use lowercase
 | `on` | Named topics that initiate an event check |
 | `scope` | Optional stable boundary for the guarantee, such as `checkout/digital` |
 | `sources` | Prompt, issue, or decision references |
+| `match_phrases` | Alternate descriptions of the same guarantee for prompt matching |
 | `supersedes` | Standing definitions explicitly replaced by this contract |
 
 Use `declare "<claim>" --name <name>` to add a standing definition to a session. Repeat `--requires`, `--uses-evidence-from`, `--input` or `--on` as needed. Put them and optional `--cache` before `--test <runner> <args>`. Check in the test and its definition together.
@@ -30,7 +31,7 @@ python3 plugins/drive-contract/scripts/contract.py match \
   "Visitors can complete a purchase as a guest" --scope checkout/digital
 ```
 
-`match` returns ranked JSON with the candidate claim, scope, sources and cosine similarity. Omit `--scope` to search all active contracts. The bundled adapter uses the loopback Memory Index daemon at `127.0.0.1:8082` with `MEMORY_INDEX_API_KEY` or the private local key file described in [setup](integrations.md). A custom adapter can be supplied with `--model <model-and-revision> --embed <program> <args...>` as the last flags. It reads a JSON array of claim strings from stdin and returns a JSON array of vectors in the same order. Use a new model revision when the model or encoding changes.
+`match` returns ranked JSON with the candidate claim, scope, sources and cosine similarity. Add repeatable `--match-phrase` flags before `--test` to record alternate wording. The highest-scoring wording ranks the contract, and `matched_phrase` identifies an alternate when it wins. The claim and its test still define the guarantee. Omit `--scope` to search all active contracts. The bundled adapter uses the loopback Memory Index daemon at `127.0.0.1:8082` with `MEMORY_INDEX_API_KEY` or the private local key file described in [setup](integrations.md). A custom adapter can be supplied with `--model <model-and-revision> --embed <program> <args...>` as the last flags. It reads a JSON array of claim strings from stdin and returns a JSON array of vectors in the same order. Use a new model revision when the model or encoding changes. Repositories that use `match_phrases` require Drive Contract 1.6.0 or later.
 
 Identical model, adapter and claim inputs reuse embeddings in the project-local `.contract-runs/semantic-embeddings.sqlite3`. The lookup does not edit contracts or affect `check`. Review candidates for equal behavior, differing scope, or contradiction. Similarity alone cannot distinguish agreement from contradiction.
 

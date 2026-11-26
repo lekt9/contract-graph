@@ -1,4 +1,5 @@
 {
   "claim": "Standing contract declarations bind a runnable test command to a stable repository name",
-  "test": ["python3", "-m", "unittest", "tests.test_contract_regressions.ContractRegressions.test_declaration_requires_runnable_project_code"]
+  "test": ["python3", "-m", "unittest", "tests.test_contract_regressions.ContractRegressions.test_declaration_requires_runnable_project_code"],
+  "match_phrases": ["Create a named persistent regression check backed by an executable verification command"]
 }

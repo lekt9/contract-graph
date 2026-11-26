@@ -87,12 +87,21 @@ def match(project, claim, scope, model, adapter, limit, *, timeout=120):
     if not candidates:
         return []
     query = claim.strip()
-    vectors = embeddings(project, model, adapter, [query, *(contract.claim for contract in candidates)], timeout)
+    texts = [query, *(phrase for contract in candidates
+                       for phrase in (contract.claim, *contract.match_phrases))]
+    vectors = embeddings(project, model, adapter, texts, timeout)
     ranked = []
     for contract in candidates:
-        score = math.fsum(a * b for a, b in zip(vectors[query], vectors[contract.claim]))
-        ranked.append({
+        score, phrase = max(
+            ((math.fsum(a * b for a, b in zip(vectors[query], vectors[text])), text)
+             for text in (contract.claim, *contract.match_phrases)),
+            key=lambda match: match[0],
+        )
+        result = {
             'name': contract.name, 'claim': contract.claim, 'scope': contract.scope,
             'sources': contract.sources, 'similarity': max(-1.0, min(1.0, score)),
-        })
+        }
+        if phrase != contract.claim:
+            result['matched_phrase'] = phrase
+        ranked.append(result)
     return sorted(ranked, key=lambda result: (-result['similarity'], result['name']))[:limit]

@@ -8,5 +8,6 @@
   ],
   "sources": [
     "Teslo acceptance 86b300a9"
-  ]
+  ],
+  "match_phrases": ["A referenced result must be verified before it can support another contract", "A confirmed conflict prevents the incompatible contract from being declared satisfied"]
 }

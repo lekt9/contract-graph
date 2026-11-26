@@ -1,5 +1,6 @@
 {
   "claim": "A closed contract drives repair in a fresh agent session until explicitly removed",
   "requires": ["test-declaration", "dependency-order", "invalid-dependencies"],
-  "test": ["python3", "-m", "unittest", "tests.test_contract_regressions.ContractRegressions.test_closed_contract_drives_repair_in_a_fresh_session_until_removed"]
+  "test": ["python3", "-m", "unittest", "tests.test_contract_regressions.ContractRegressions.test_closed_contract_drives_repair_in_a_fresh_session_until_removed"],
+  "match_phrases": ["Reproduce and fix a guarantee that passed in an earlier session but has since broken"]
 }

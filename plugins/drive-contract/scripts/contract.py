@@ -163,6 +163,7 @@ def main():
     declare.add_argument('--cache', action='store_true', help='allow reuse for deterministic checks')
     declare.add_argument('--on', action='append', default=[], help='event topic that rechecks this contract')
     declare.add_argument('--scope', default='', help='stable scope for the guarantee')
+    declare.add_argument('--match-phrase', action='append', default=[], help='alternate phrasing for semantic lookup')
     declare.add_argument('--source', action='append', default=[], help='prompt or issue reference')
     declare.add_argument('--supersedes', action='append', default=[], help='standing contract this explicitly replaces')
     witness = declare.add_mutually_exclusive_group(required=True)
@@ -255,7 +256,7 @@ def archive_command(run, args):
                 'claim': args.claim, 'test': args.test, 'requires': args.requires,
                 'uses_evidence_from': args.uses_evidence_from, 'inputs': args.input,
                 'cache': args.cache, 'on': args.on, 'scope': args.scope,
-                'sources': args.source, 'supersedes': args.supersedes,
+                'sources': args.source, 'supersedes': args.supersedes, 'match_phrases': args.match_phrase,
             })
             action = standing_action(run, args.name)
         else:
@@ -263,7 +264,7 @@ def archive_command(run, args):
             if action != 'sequence' and not action.startswith('contract:'):
                 raise ValueError('Use --name and --test to declare a unit or behavioral regression')
             if (args.name or args.requires or args.uses_evidence_from or args.input or args.cache
-                    or args.on or args.scope or args.source or args.supersedes):
+                    or args.on or args.scope or args.source or args.supersedes or args.match_phrase):
                 raise ValueError('Standing test declaration flags require --test')
         command = ['declare', args.claim, '--action', action, '--no-drive']
         if args.parent:

@@ -1,4 +1,5 @@
 {
   "claim": "Affected checks reuse current independent evidence and run fresh when inputs, runners, or workspace coverage change",
-  "test": ["python3", "-m", "unittest", "tests.test_affected_contracts"]
+  "test": ["python3", "-m", "unittest", "tests.test_affected_contracts"],
+  "match_phrases": ["Invalidate cached passing checks after a runtime or interpreter upgrade", "Re-run a changed component and its downstream checks while keeping verified results for untouched components"]
 }

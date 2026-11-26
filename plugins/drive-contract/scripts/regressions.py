@@ -34,6 +34,7 @@ class Contract:
     scope: str = ''
     sources: tuple = ()
     supersedes: tuple = ()
+    match_phrases: tuple = ()
 
     @property
     def prerequisites(self):
@@ -41,7 +42,7 @@ class Contract:
 
     def definition(self):
         data = {'claim': self.claim, 'test': self.test}
-        for key in ('requires', 'uses_evidence_from', 'inputs', 'cache', 'on', 'scope', 'sources', 'supersedes'):
+        for key in ('requires', 'uses_evidence_from', 'inputs', 'cache', 'on', 'scope', 'sources', 'supersedes', 'match_phrases'):
             if value := getattr(self, key):
                 data[key] = value
         return data
@@ -75,7 +76,7 @@ def read_contract(project, path):
 
 def parse_contract(name, data):
     fields = {'claim', 'test', 'requires', 'uses_evidence_from', 'inputs', 'cache', 'on',
-              'scope', 'sources', 'supersedes'}
+              'scope', 'sources', 'supersedes', 'match_phrases'}
     if not isinstance(data, dict) or set(data) - fields:
         raise ValueError(f'{name} contains an invalid contract definition')
     claim = data.get('claim')
@@ -86,7 +87,7 @@ def parse_contract(name, data):
             or not all(isinstance(arg, str) and '\0' not in arg for arg in test)):
         raise ValueError(f'{name} must supply a test command as a nonempty argv array')
     values = {}
-    for key in ('requires', 'uses_evidence_from', 'inputs', 'on', 'sources', 'supersedes'):
+    for key in ('requires', 'uses_evidence_from', 'inputs', 'on', 'sources', 'supersedes', 'match_phrases'):
         items = data.get(key, [])
         if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
             raise ValueError(f'{name} {key} must be an array of strings')
@@ -104,6 +105,8 @@ def parse_contract(name, data):
     scope = data.get('scope', '')
     if not isinstance(scope, str) or scope != scope.strip():
         raise ValueError(f'{name} scope must be a trimmed string')
+    if any(not phrase.strip() for phrase in values['match_phrases']):
+        raise ValueError(f'{name} match_phrases must contain nonempty phrases')
     if any(not source.strip() for source in values['sources']):
         raise ValueError(f'{name} sources must contain nonempty references')
     if any(not NAME_PATTERN.fullmatch(target) for target in values['supersedes']):

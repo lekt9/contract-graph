@@ -1,5 +1,6 @@
 {
   "claim": "The read-only viewer projects real session relationships and updates standing test status after a check",
   "requires": ["test-declaration", "dependency-order"],
-  "test": ["python3", "-m", "unittest", "tests.test_contract_view.ContractView.test_view_reads_project_relationships_and_check_history"]
+  "test": ["python3", "-m", "unittest", "tests.test_contract_view.ContractView.test_view_reads_project_relationships_and_check_history"],
+  "match_phrases": ["Render the contract dependency graph and current test results in an interactive web browser", "Update the open visualization as verification results and relationships change"]
 }

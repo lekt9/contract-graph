@@ -8,5 +8,6 @@
   ],
   "sources": [
     "Teslo acceptance 86b300a9"
-  ]
+  ],
+  "match_phrases": ["Keep the parent task open until all required child work has been verified with passing results"]
 }

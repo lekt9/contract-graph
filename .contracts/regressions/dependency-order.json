@@ -1,4 +1,5 @@
 {
   "claim": "A graph runs each prerequisite once and blocks dependents of failed tests",
-  "test": ["python3", "-m", "unittest", "tests.test_contract_regressions.ContractRegressions.test_graph_runs_shared_prerequisites_once_and_blocks_failed_dependents"]
+  "test": ["python3", "-m", "unittest", "tests.test_contract_regressions.ContractRegressions.test_graph_runs_shared_prerequisites_once_and_blocks_failed_dependents"],
+  "match_phrases": ["Schedule shared prerequisites before their consumers and skip downstream tests when a prerequisite fails"]
 }

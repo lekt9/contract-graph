@@ -1,0 +1,12 @@
+{
+  "claim": "Search phrases retrieve standing guarantees while the claim and executable check remain authoritative",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_semantic_intake.SemanticIntake.test_match_phrases_are_searchable_without_changing_the_standing_test"
+  ],
+  "sources": [
+    "Retrieval acceptance 3c1b1f48"
+  ]
+}

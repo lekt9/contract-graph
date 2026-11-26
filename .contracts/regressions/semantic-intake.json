@@ -1,4 +1,5 @@
 {
   "claim": "Semantic intake finds related guarantees with an exact-input embedding cache; explicit supersession preserves history and checks only active guarantees",
-  "test": ["python3", "-m", "unittest", "tests.test_semantic_intake"]
+  "test": ["python3", "-m", "unittest", "tests.test_semantic_intake"],
+  "match_phrases": ["Find equivalent or related requirements by meaning and reuse previously computed search embeddings", "An explicit replacement retires the previous guarantee from the active test suite while recording its history"]
 }
