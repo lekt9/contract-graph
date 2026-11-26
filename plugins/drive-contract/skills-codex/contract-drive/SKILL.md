@@ -1,6 +1,6 @@
 ---
 name: contract-drive
-description: Declare and verify standing contracts, drive a session to completion, or configure proactive contract checks and repair.
+description: Turn an outcome in any domain into verifiable work. Infer the contract pattern, track dependencies and handoffs, verify results, and monitor recurring guarantees.
 ---
 
 Resolve the bundled `../../scripts/contract.py` to an absolute path. Run from the project root with the following prefix.
@@ -10,6 +10,17 @@ python3 /absolute/plugin/path/scripts/contract.py --codex --project "/absolute/p
 ```
 
 The CLI uses `CODEX_THREAD_ID` for session work. Standing checks, graph viewing, and event commands also run outside an agent session. Reports and evidence live under the project's `.contract-runs/`.
+
+## Infer the contract from the request
+
+Start with the user's outcome in their own terms. Ask what observable fact would establish it, where that evidence lives, and whether it must hold once or stay true. Look at the available artifacts, sources, policies and existing contracts before choosing the graph. For an unfamiliar task, derive the pattern from these questions. The domain alone never decides the pattern.
+
+1. **Write a claim.** Name the effect, acceptance condition, scope, and version or deadline when it matters. Preserve the user's criteria. If a material decision is missing, establish the parts you can and keep that decision open.
+2. **Choose the evidence.** Use a runnable witness for an observable fact, a reproducible comparison for a relative claim, and a real authority's recorded decision for acceptance that depends on judgment. Match each witness to the claim's exact artifact, revision, recipient or time window. If evidence is unavailable, leave the claim pending. An agent's report of completion supplies context, and a check of the real outcome supplies proof.
+3. **Shape the work.** Use one contract for one independently verifiable outcome. Add children for distinct required proofs, a prerequisite where one genuinely unlocks another, and an evidence edge where a changed upstream result makes downstream proof stale. Let independent obligations progress separately. Add a request and response pair when another actor owns the answer, or independent review and blocking findings when a claim needs challenge.
+4. **Drive or wait.** Start the next authorized action that can change the outcome. Record the real blocker, what can clear it, and the owner if known. A standing guarantee needs a trigger and fresh verification after invalidation. A one-time outcome settles when its evidence is complete.
+
+Compose the smallest useful graph. Read [Pattern guide](references/patterns.md) for choosing and combining structures, including work that depends on people, external evidence, or a judgment call.
 
 ## Choose the work
 
