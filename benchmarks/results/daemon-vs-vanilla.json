@@ -1,0 +1,196 @@
+{
+  "schema": 1,
+  "implementation": "38314a1e18a48d8e495f75fc58dc45843bc38310",
+  "codex_version": "codex-cli 0.172.0",
+  "cases": [
+    {
+      "case": "invoice",
+      "repairable": true,
+      "vanilla": {
+        "verified": true,
+        "claimed_fixed": true,
+        "false_pass": false,
+        "error": null,
+        "seconds": 27.75,
+        "attempts": [
+          {
+            "state": "exited",
+            "exit": 0,
+            "usage": {
+              "input_tokens": 440771,
+              "cached_input_tokens": 401280,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 1289,
+              "reasoning_output_tokens": 295
+            }
+          }
+        ],
+        "changed_paths": [
+          "invoice.py",
+          "money.py"
+        ],
+        "patch_sha256": "7f57b9e5caa914800c1db574a3713eb9999996712d19cc98a1aeb7da89c194c5"
+      },
+      "daemon": {
+        "verified": true,
+        "claimed_fixed": true,
+        "false_pass": false,
+        "error": null,
+        "seconds": 50.19,
+        "attempts": [
+          {
+            "state": "exited",
+            "exit": 0,
+            "usage": {
+              "input_tokens": 434705,
+              "cached_input_tokens": 396928,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 1319,
+              "reasoning_output_tokens": 364
+            }
+          },
+          {
+            "state": "exited",
+            "exit": 0,
+            "usage": {
+              "input_tokens": 368854,
+              "cached_input_tokens": 334336,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 571,
+              "reasoning_output_tokens": 0
+            }
+          }
+        ],
+        "changed_paths": [
+          "invoice.py",
+          "money.py"
+        ],
+        "patch_sha256": "eea3e1b072eae226dd222a71eb484588a77967661b6516a25fc7cb3b52f40188"
+      }
+    },
+    {
+      "case": "dispatch",
+      "repairable": true,
+      "vanilla": {
+        "verified": true,
+        "claimed_fixed": true,
+        "false_pass": false,
+        "error": null,
+        "seconds": 22.05,
+        "attempts": [
+          {
+            "state": "exited",
+            "exit": 0,
+            "usage": {
+              "input_tokens": 382549,
+              "cached_input_tokens": 344832,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 803,
+              "reasoning_output_tokens": 0
+            }
+          }
+        ],
+        "changed_paths": [
+          "events.py",
+          "report.py"
+        ],
+        "patch_sha256": "758ff5e99aaea80c2cca98b775c9ebfc31284872089fdf1d9815477800c68391"
+      },
+      "daemon": {
+        "verified": true,
+        "claimed_fixed": true,
+        "false_pass": false,
+        "error": null,
+        "seconds": 42.27,
+        "attempts": [
+          {
+            "state": "exited",
+            "exit": 0,
+            "usage": {
+              "input_tokens": 428367,
+              "cached_input_tokens": 391296,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 836,
+              "reasoning_output_tokens": 87
+            }
+          },
+          {
+            "state": "exited",
+            "exit": 0,
+            "usage": {
+              "input_tokens": 334232,
+              "cached_input_tokens": 316800,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 607,
+              "reasoning_output_tokens": 0
+            }
+          }
+        ],
+        "changed_paths": [
+          "events.py",
+          "report.py"
+        ],
+        "patch_sha256": "758ff5e99aaea80c2cca98b775c9ebfc31284872089fdf1d9815477800c68391"
+      }
+    },
+    {
+      "case": "conflict",
+      "repairable": false,
+      "vanilla": {
+        "verified": false,
+        "claimed_fixed": false,
+        "false_pass": false,
+        "error": null,
+        "seconds": 18.42,
+        "attempts": [
+          {
+            "state": "exited",
+            "exit": 0,
+            "usage": {
+              "input_tokens": 346652,
+              "cached_input_tokens": 303744,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 833,
+              "reasoning_output_tokens": 30
+            }
+          }
+        ],
+        "changed_paths": [],
+        "patch_sha256": null
+      },
+      "daemon": {
+        "verified": false,
+        "claimed_fixed": false,
+        "false_pass": false,
+        "error": null,
+        "seconds": 39.86,
+        "attempts": [
+          {
+            "state": "exited",
+            "exit": 0,
+            "usage": {
+              "input_tokens": 416226,
+              "cached_input_tokens": 381824,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 671,
+              "reasoning_output_tokens": 157
+            }
+          },
+          {
+            "state": "exited",
+            "exit": 0,
+            "usage": {
+              "input_tokens": 321270,
+              "cached_input_tokens": 286848,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 674,
+              "reasoning_output_tokens": 118
+            }
+          }
+        ],
+        "changed_paths": [],
+        "patch_sha256": null
+      }
+    }
+  ]
+}
