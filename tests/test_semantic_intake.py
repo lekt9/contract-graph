@@ -146,6 +146,30 @@ with patch('semantic_intake.match', return_value=[
             self.assertIn('.contracts/regressions/checkout.json', output['additionalContext'])
             self.assertNotIn('receipt', output['additionalContext'])
 
+    def test_prompt_hook_allows_the_turn_when_the_embedding_service_fails(self):
+        program = '''
+import runpy
+import sys
+from unittest.mock import patch
+
+with patch('semantic_intake.default_adapter',
+           return_value=[sys.executable, '-c', 'raise SystemExit(1)']):
+    runpy.run_path(sys.argv[1], run_name='__main__')
+'''
+        self.define('checkout')
+        result = subprocess.run(
+            [sys.executable, '-c', program, str(CLI.with_name('drive-hook.py'))],
+            cwd=CLI.parent, text=True, capture_output=True,
+            env=dict(os.environ, MEMORY_INDEX_API_KEY='test-key'),
+            input=json.dumps({'hook_event_name': 'UserPromptSubmit', 'cwd': str(self.project),
+                              'prompt': 'Verify checkout'}),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        output = json.loads(result.stdout)
+        self.assertIn('could not look up matching contracts', output['systemMessage'])
+        self.assertNotIn('decision', output)
+
     def test_prompt_hook_uses_private_key_file_without_environment(self):
         key = self.project / '.config/contract-graph/memory-index-api-key'
         key.parent.mkdir(parents=True)

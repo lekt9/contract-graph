@@ -112,11 +112,17 @@ def prompt_context(event):
     if not prompt:
         return
     from embed_memory_index import memory_index_key
-    if not memory_index_key():
-        return
     from semantic_intake import DEFAULT_MODEL, default_adapter, match
+
     project = Path(event['cwd']).resolve()
-    matches = match(project, prompt[:8000], None, DEFAULT_MODEL, default_adapter(), 3, timeout=3)
+    try:
+        if not memory_index_key():
+            return
+        matches = match(project, prompt[:8000], None, DEFAULT_MODEL, default_adapter(), 3, timeout=3)
+    except (OSError, ValueError):
+        send('UserPromptSubmit', None, 'Drive Contract could not look up matching contracts. '
+             'Use the project contract graph to find relevant guarantees, or run match to diagnose the lookup.')
+        return
     candidates = [item['name'] for item in matches if item['similarity'] >= 0.50]
     if candidates:
         paths = ', '.join(f'.contracts/regressions/{name}.json' for name in candidates)

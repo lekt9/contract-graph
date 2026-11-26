@@ -29,7 +29,7 @@ tui_extensions_statusline = true
 status_line_provider = { server = "drive-contract-status", tool = "contract_status" }
 ```
 
-Two Hunters uses the prompt hook to find contracts and the Stop hook to request verification. The prompt hook looks up standing contracts in the current project when the client inherits `MEMORY_INDEX_API_KEY` or the local daemon key is available in the user-owned `~/.config/contract-graph/memory-index-api-key` file with mode 0600. It sends up to 8,000 characters of the prompt to the loopback Memory Index daemon, caches embeddings in the project, and adds up to three suggestions to the session context. Suggestions use a cosine cutoff of 0.50 as a heuristic. The hook skips lookup when there is no key, and a lookup failure leaves the session and normal check gate available.
+Two Hunters uses the prompt hook to find contracts and the Stop hook to request verification. The prompt hook looks up standing contracts in the current project when the client inherits `MEMORY_INDEX_API_KEY` or the local daemon key is available in the user-owned `~/.config/contract-graph/memory-index-api-key` file with mode 0600. It sends up to 8,000 characters of the prompt to the loopback Memory Index daemon, caches embeddings in the project, and adds up to three suggestions to the session context. Suggestions use a cosine cutoff of 0.50 as a heuristic. The hook skips lookup when there is no key. If lookup fails, Codex displays a warning and continues the prompt. Use `graph` to inspect guarantees or `match` to diagnose the lookup. The Stop hook still requests standing checks.
 
 ## Claude Code
 
