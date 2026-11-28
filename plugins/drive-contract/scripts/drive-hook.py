@@ -7,7 +7,7 @@ import os
 import sys
 
 from drive_session import Run, SATISFIED, node, rows, wave_lines, next_step
-from regressions import definitions, load
+from regressions import declaration_files, definitions, load, standing_names
 from scope import reached
 
 MAX_BLOCKS = 40
@@ -108,7 +108,7 @@ def handle(event):
         if name == 'PostToolUse' and not signal:
             run.save(state)
             return
-        registered = {path.stem for path in definitions(run.project)}
+        registered = standing_names(run.project)
         next_id, fingerprint, removed = next_step(root, events, registered)
         if removed:
             run.state_file.unlink()
@@ -152,7 +152,7 @@ def handle(event):
 
 def check_regressions(run, event, continuation):
     """A session that armed no drive is held only for the contracts its own writes reach (scope.reached)."""
-    if not definitions(run.project):
+    if not declaration_files(run.project):
         return
     names = reached(run.project, list(load(run.project).values()), event.get('transcript_path'), event['cwd'],
                     event.get('touched_files') or ())
@@ -166,7 +166,7 @@ def check_regressions(run, event, continuation):
 
 
 def regression_stop(run, continuation, warning=None, names=None):
-    every = {path.stem for path in definitions(run.project)}
+    every = standing_names(run.project)
     names = every if names is None else names & every
     if not names:
         send('Stop', None, warning)

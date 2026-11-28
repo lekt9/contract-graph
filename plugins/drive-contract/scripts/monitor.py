@@ -447,7 +447,7 @@ def file_snapshot(project):
         if contract.inputs:
             files, _ = input_files(project, contract.inputs, shared)
             shared.update(files)
-            files[regressions.definition_path(project, contract.name).relative_to(project).as_posix()] = (
+            files[regressions.source_path(project, contract).relative_to(project).as_posix()] = (
                 regressions.definition_digest(contract)
             )
             snapshot[contract.name] = files
@@ -516,7 +516,7 @@ def unresolved(project):
     project = Path(project)
     try:
         history = regressions.read_check_history(project)
-        current = {path.stem for path in regressions.definitions(project)}
+        current = regressions.standing_names(project)
     except (OSError, ValueError):
         return {}
     failing = {name: entry for name, entry in history.items()

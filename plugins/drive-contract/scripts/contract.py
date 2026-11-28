@@ -66,7 +66,7 @@ def drive_control(run, args):
         else:
             if state.get('root'):
                 run.state_file.unlink()
-            if regressions.definitions(run.project):
+            if regressions.declaration_files(run.project):
                 run.save({'disarmed': True}, run.regression_file)
             print('Contract drive disarmed')
 
