@@ -22,6 +22,17 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${PLUGIN_ROOT}/scripts/drive-hook.py\" --codex",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

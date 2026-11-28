@@ -71,9 +71,73 @@ def affected_checks(contracts, seeds):
     return regressions.order(contracts, sorted(downstream)) if downstream else ()
 
 
-def check_selection(project, contracts):
+def check_selection(project, contracts, outputs=None, assume=None):
     plan = make_plan(project, contracts, {}, affected=False)
-    return regressions.check(project, plan, whole_workspace=False)
+    return regressions.check(project, plan, whole_workspace=False, outputs=outputs, assume=assume)
+
+
+# Failure classes (from Pact's contract driver). An environmental failure is the world, not the code: the network, a
+# service, credentials, the disk. It is reported, never repaired. A failure that passes on a retry is a flake.
+ENVIRONMENTAL = re.compile(
+    r'could not resolve host|name or service not known|nodename nor servname|temporary failure in name resolution'
+    r'|no such host|connection (?:refused|reset|timed out)|econnrefused|econnreset|etimedout|enotfound'
+    r'|network is unreachable|operation timed out|timed out after|rate limit|too many requests|http (?:error )?5\d\d'
+    r'|\b50[234]\b (?:bad gateway|service unavailable|gateway time-?out)|no space left on device|too many open files'
+    r'|authentication (?:failed|required)|gh auth login|401 unauthorized|bad credentials'
+    r'|resource temporarily unavailable', re.I)
+SIGNATURE_NOISE = re.compile(r'0x[0-9a-f]+|[0-9a-f]{7,}|\d+(?:\.\d+)?|/[^\s:\'"]+')
+
+
+def flake_retries():
+    try:
+        return max(0, int(os.environ.get('CONTRACT_FLAKE_RETRIES', '1')))
+    except ValueError:
+        return 1
+
+
+def circuit_threshold():
+    try:
+        return max(2, int(os.environ.get('CONTRACT_CIRCUIT_BREAKER', '3')))
+    except ValueError:
+        return 3
+
+
+def evidence_lines(output):
+    """The test's own last lines: the runner's CHECK/PASS/FAIL label lines are left out."""
+    lines = [line.strip() for line in (output or '').splitlines() if line.strip()]
+    return [line for line in lines if not re.match(r'(CHECK|PASS|FAIL|BLOCKED|REUSED) \S+ ', line)][-6:]
+
+
+def classify(output):
+    return 'environmental' if ENVIRONMENTAL.search('\n'.join(evidence_lines(output))) else 'deterministic'
+
+
+def signature(output):
+    shape = '\n'.join(SIGNATURE_NOISE.sub('#', line.lower()) for line in evidence_lines(output))
+    return hashlib.sha256(shape.encode()).hexdigest()[:12]
+
+
+def failure_report(results, outputs, threshold):
+    """Each failure's class and signature, and a systemic finding when `threshold` or more share one cause."""
+    failures = {}
+    for name, status in results.items():
+        if status == 'FAIL':
+            lines = evidence_lines(outputs.get(name, ''))
+            failures[name] = {'class': classify(outputs.get(name, '')), 'signature': signature(outputs.get(name, '')),
+                              'line': lines[-1][:200] if lines else ''}
+    groups = {}
+    for name, failure in failures.items():
+        groups.setdefault(failure['signature'], []).append(name)
+    environmental = sorted(name for name, failure in failures.items() if failure['class'] == 'environmental')
+    systemic = None
+    largest = max(groups.values(), key=len, default=[])
+    if len(largest) >= threshold:
+        first = failures[largest[0]]
+        systemic = {'cause': 'same failure', 'signature': first['signature'], 'contracts': sorted(largest),
+                    'line': first['line']}
+    elif len(environmental) >= threshold:
+        systemic = {'cause': 'environment', 'contracts': environmental, 'line': failures[environmental[0]]['line']}
+    return failures, systemic
 
 
 def repair_memory(path):
@@ -315,13 +379,41 @@ def run_event(project, topic, *, delivery=None, repair=False, file_changes=None)
             history = regressions.read_check_history(project)
             incidents = {name: value for name, value in incidents.items()
                          if name in contracts and history.get(name, {}).get('status') != 'PASS'}
-        results = check_selection(project, selection) if selection else {}
+        outputs = {}
+        results = check_selection(project, selection, outputs) if selection else {}
+        flakes = []
+        for _ in range(flake_retries()):
+            failed = [name for name, status in results.items() if status == 'FAIL']
+            if not failed:
+                break
+            print(f'Retrying {", ".join(failed)} once before counting the failure', flush=True)
+            again = {}
+            only = tuple(contract for contract in regressions.order(contracts, failed) if contract.name in failed)
+            retried = check_selection(project, only, again, assume=results)
+            for name in failed:
+                if retried.get(name) == 'PASS':
+                    results[name] = 'PASS'
+                    flakes.append(name)
+                else:
+                    outputs[name] = again.get(name, outputs.get(name, ''))
+        failure_info, systemic = failure_report(results, outputs, circuit_threshold())
         receipt['results'] = results
+        if flakes:
+            receipt['flakes'] = sorted(flakes)
+        if failure_info:
+            receipt['failures'] = failure_info
+        if systemic:
+            receipt['systemic'] = systemic
+            print(f'Systemic: {len(systemic["contracts"])} contracts fail with one cause ({systemic["cause"]}): '
+                  f'{systemic["line"]}', flush=True)
         for name, status in results.items():
             if status == 'PASS':
                 incidents.pop(name, None)
         failures = [name for name, status in results.items() if status == 'FAIL']
-        new = [name for name in failures if name not in incidents]
+        # The environment and a shared cause are reported, never repaired: no patch fixes a DNS outage.
+        held = set(systemic['contracts'] if systemic else ()) | {
+            name for name, failure in failure_info.items() if failure['class'] == 'environmental'}
+        new = [name for name in failures if name not in incidents and name not in held]
         review = [name for name in failures if contracts[name].repair == 'review']
         if repair and review:
             receipt['repair'] = {'state': 'review-required', 'contracts': review}
@@ -336,7 +428,9 @@ def run_event(project, topic, *, delivery=None, repair=False, file_changes=None)
             return settle_repair(project, path, receipt, lock_fd, incidents_path, incidents)
         if repair:
             if failures and 'repair' not in receipt:
-                receipt['repair'] = {'state': 'already-attempted', 'contracts': failures}
+                receipt['repair'] = ({'state': 'held', 'contracts': sorted(held & set(failures)),
+                                      'reason': 'environmental or systemic failure'}
+                                     if held & set(failures) else {'state': 'already-attempted', 'contracts': failures})
             write_state(incidents_path, incidents)
         exit_code = int(any(status != 'PASS' for status in results.values()))
         receipt.update(state='completed', exit=exit_code, finished=datetime.now(timezone.utc).isoformat())
@@ -360,22 +454,50 @@ def file_snapshot(project):
     return snapshot
 
 
-def watch_files(project, *, interval, repair=False):
+TICK = 'contract.tick'
+
+
+def tick(project, *, every, repair=False, now=None):
+    """Deliver the recurring `contract.tick` topic once per `every`-second window. The window names the delivery,
+    so a timer that fires twice in one window (a wake from sleep, a manual run) checks once."""
+    if not math.isfinite(every) or every < 60:
+        raise ValueError('Tick every must be at least 60 seconds')
+    window = int((time.time() if now is None else now) // every)
+    return run_event(project, TICK, delivery=f'tick-{int(every)}-{window}', repair=repair)
+
+
+def watch_files(project, *, interval, repair=False, settle=0.0):
+    """Poll the declared inputs. A change is checked once the files have stayed the same for `settle` seconds, so a
+    run of edits (an agent mid-task, a branch switch) starts one check rather than one per save."""
     if not math.isfinite(interval) or interval <= 0:
         raise ValueError('Poll interval must be a finite number greater than zero')
+    if not math.isfinite(settle) or settle < 0:
+        raise ValueError('Settle time must be zero or more seconds')
     with monitor_lock(project, 'file-watch', exclusive=True):
         previous = file_snapshot(project)
-        print(f'Watching {len(previous)} contracts with declared inputs in {project}', flush=True)
+        print(f'Watching {len(previous)} contracts with declared inputs in {project}'
+              + (f', checking {settle:g}s after the last change' if settle else ''), flush=True)
         last_error = None
+        pending = None
+        quiet_since = None
         try:
             while True:
                 time.sleep(interval)
                 try:
                     current = file_snapshot(project)
+                    if pending is not None and current != pending:
+                        quiet_since = time.monotonic()
+                    pending = current
                     changed = {name: paths for name, files in current.items()
                                if (paths := changes(previous.get(name, {}), files))}
-                    if changed:
-                        run_event(project, FILES_CHANGED, repair=repair, file_changes=changed)
+                    if not changed:
+                        quiet_since = None
+                        continue
+                    if quiet_since is None:
+                        quiet_since = time.monotonic()
+                    if time.monotonic() - quiet_since < settle:
+                        continue
+                    run_event(project, FILES_CHANGED, repair=repair, file_changes=changed)
                 except (OSError, RuntimeError, ValueError) as error:
                     if str(error) != last_error:
                         print(f'Watcher could not process a change: {error}', file=sys.stderr, flush=True)
@@ -383,5 +505,49 @@ def watch_files(project, *, interval, repair=False):
                 else:
                     last_error = None
                     previous = current
+                    quiet_since = None
         except KeyboardInterrupt:
             return 0
+
+
+def unresolved(project):
+    """Contracts whose latest check did not pass, from the check history every check writes (a session's, the
+    watcher's, a tick's), each with the latest event receipt that ran it and a verified patch when one is waiting."""
+    project = Path(project)
+    try:
+        history = regressions.read_check_history(project)
+        current = {path.stem for path in regressions.definitions(project)}
+    except (OSError, ValueError):
+        return {}
+    failing = {name: entry for name, entry in history.items()
+               if name in current and isinstance(entry, dict) and entry.get('status') not in (None, 'PASS')}
+    if not failing:
+        return {}
+    receipts = {}
+    directory = project / '.contract-runs/events'
+    for path in sorted(directory.glob('*.json'), key=lambda item: item.stat().st_mtime) if directory.is_dir() else ():
+        try:
+            receipt = read_state(path)
+        except (OSError, ValueError):
+            continue
+        for name in receipt.get('results', {}):
+            receipts[name] = (path, receipt)
+    found = {}
+    for name, entry in failing.items():
+        finding = {'status': entry['status'], 'finished': entry.get('checked', ''), 'topic': 'check', 'receipt': ''}
+        if name in receipts:
+            path, receipt = receipts[name]
+            if receipt.get('finished', '') >= finding['finished']:
+                finding.update(topic=receipt.get('topic', ''), finished=receipt.get('finished', ''))
+            finding['receipt'] = str(path)
+            failure = receipt.get('failures', {}).get(name)
+            if failure:
+                finding.update({'class': failure['class'], 'line': failure.get('line', '')})
+            systemic = receipt.get('systemic')
+            if systemic and name in systemic.get('contracts', ()):
+                finding['systemic'] = systemic.get('cause', '')
+            patch = project / '.contract-runs/repairs' / path.stem / 'candidate.patch'
+            if receipt.get('repair', {}).get('state') == 'verified' and patch.is_file():
+                finding['patch'] = str(patch)
+        found[name] = finding
+    return found

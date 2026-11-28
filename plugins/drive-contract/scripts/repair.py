@@ -139,9 +139,21 @@ def launch(project, receipt_path, failures, lock_fd):
         f'Reproduce and verify the regression with this command: {check}. '
         'Report the change and check results. Leave commits, pushes and deployment to the user.'
     )
-    command = ['codex', '--ask-for-approval', 'never', 'exec',
-               '--sandbox', 'workspace-write', '--cd', str(project), '-']
-    return run_process(project, command, lock_fd, prompt=prompt)
+    return run_process(project, agent_command(project, check), lock_fd, prompt=prompt)
+
+
+def agent_command(project, check):
+    """The repair agent CONTRACT_REPAIR_AGENT names (codex by default, or claude), reading its prompt on stdin.
+
+    Codex runs in its workspace-write sandbox. Claude Code has no sandbox here, so it may edit files and run only the
+    check command; the fresh-worktree verification decides the result either way."""
+    agent = os.environ.get('CONTRACT_REPAIR_AGENT', 'codex').strip().lower()
+    if agent == 'codex':
+        return ['codex', '--ask-for-approval', 'never', 'exec', '--sandbox', 'workspace-write', '--cd', str(project), '-']
+    if agent == 'claude':
+        return ['claude', '-p', '--permission-mode', 'acceptEdits',
+                '--allowedTools', f'Read Edit Write MultiEdit Glob Grep Bash({check})']
+    raise ValueError(f'CONTRACT_REPAIR_AGENT must be codex or claude, not {agent!r}')
 
 
 def run_process(project, command, lock_fd, *, prompt=None):

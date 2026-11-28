@@ -15,6 +15,8 @@ import sys
 from tempfile import NamedTemporaryFile
 from typing import Optional, Union
 
+import witness_plan
+
 
 WITNESS_PREFIX = 'DRIVE_CONTRACT_REGRESSION='
 NAME_PATTERN = re.compile(r'[a-z0-9][a-z0-9_-]*')
@@ -34,6 +36,9 @@ class Contract:
     on: tuple = ()
     verifier_inputs: Optional[tuple] = None
     repair: Optional[Union[str, tuple]] = None
+    role: str = ''
+    against: str = ''
+    qualified: Optional[tuple] = None
 
     @property
     def prerequisites(self):
@@ -41,13 +46,15 @@ class Contract:
 
     def definition(self):
         data = {'claim': self.claim, 'test': self.test}
-        for key in ('requires', 'uses_evidence_from', 'inputs', 'cache', 'on'):
+        for key in ('requires', 'uses_evidence_from', 'inputs', 'cache', 'on', 'role', 'against'):
             if value := getattr(self, key):
                 data[key] = value
         if self.verifier_inputs is not None:
             data['verifier_inputs'] = self.verifier_inputs
         if self.repair is not None:
             data['repair'] = self.repair
+        if self.qualified is not None:
+            data['qualified'] = dict(self.qualified)
         return data
 
 
@@ -85,7 +92,7 @@ def command_argv(value):
 
 def parse_contract(name, data):
     fields = {'claim', 'test', 'requires', 'uses_evidence_from', 'inputs', 'cache', 'on',
-              'verifier_inputs', 'repair'}
+              'verifier_inputs', 'repair', 'role', 'against', 'qualified'}
     if not isinstance(data, dict) or set(data) - fields:
         raise ValueError(f'{name} contains an invalid contract definition')
     claim = data.get('claim')
@@ -118,7 +125,20 @@ def parse_contract(name, data):
         repair = tuple(repair)
     elif repair is not None and repair not in ('recall', 'review'):
         raise ValueError(f'{name} repair must be a command argv array, "recall", or "review"')
-    return Contract(name, claim, tuple(test), cache=cache, repair=repair, **values)
+    role = data.get('role') or ''
+    if role and (not isinstance(role, str) or role not in witness_plan.WITNESS_ROLES):
+        raise ValueError(f'{name} role must be one of {", ".join(witness_plan.WITNESS_ROLES)}')
+    against = data.get('against') or ''
+    if against and (not isinstance(against, str) or not against.strip()):
+        raise ValueError(f'{name} against must be a non-empty string')
+    qualified = data.get('qualified')
+    if qualified is not None:
+        if (not isinstance(qualified, dict) or qualified.get('by') not in ('pre-work', 'control', 'empty-world', 'unqualified')
+                or not all(isinstance(value, (str, int)) for value in qualified.values())):
+            raise ValueError(f'{name} qualified must record how the test was seen to fail')
+        qualified = tuple(sorted(qualified.items()))
+    return Contract(name, claim, tuple(test), cache=cache, repair=repair, role=role, against=against.strip(),
+                    qualified=qualified, **values)
 
 
 def order(contracts, targets=()):
@@ -283,7 +303,31 @@ def save_check_results(project, contracts, results, started, evidence, reused, w
         write_check_history(project, history)
 
 
-def check(project, plan, *, affected=False, whole_workspace=True):
+def run_logged(project, name, argv, label):
+    """Run one test, streaming its output as before, and keep it as the contract's run log (gates.write_log)."""
+    from gates import write_log
+    kept = [f'CHECK {name} {label}\n']
+    process = subprocess.Popen(argv, cwd=project, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, errors='replace')
+    with process.stdout:
+        for line in process.stdout:
+            sys.stdout.write(line)
+            kept.append(line)
+    code = process.wait()
+    sys.stdout.flush()
+    status = 'PASS' if code == 0 else 'FAIL'
+    kept.append(f'{status} {name} exit {code}\n')
+    text = ''.join(kept)
+    try:
+        write_log(project, name, text)
+    except (OSError, ValueError) as error:
+        print(f'Could not keep the run log for {name}: {error}', file=sys.stderr)
+    return code, text
+
+
+def check(project, plan, *, affected=False, whole_workspace=True, outputs=None, assume=None):
+    """Run the plan. `outputs`, when given, receives each run contract's log text; `assume` gives statuses for
+    prerequisites outside the plan (a monitor retrying one failure)."""
     from check_plan import make_plan
 
     started = datetime.now(timezone.utc).isoformat()
@@ -296,7 +340,8 @@ def check(project, plan, *, affected=False, whole_workspace=True):
         contract = entry.contract
         name = contract.name
         label = f'{contract.claim} [{shlex.join(contract.test)}]'
-        blocked = [dep for dep in contract.prerequisites if results[dep] != 'PASS']
+        blocked = [dep for dep in contract.prerequisites
+                   if (results[dep] if dep in results else (assume or {}).get(dep)) != 'PASS']
         if blocked:
             status, detail = 'BLOCKED', f' (requires {", ".join(blocked)})'
         elif entry.reuse:
@@ -305,13 +350,13 @@ def check(project, plan, *, affected=False, whole_workspace=True):
         else:
             print(f'CHECK {name} {label}', flush=True)
             try:
-                result = subprocess.run(
-                    contract.test, cwd=project, stdin=subprocess.DEVNULL, check=False,
-                )
-                status = 'PASS' if result.returncode == 0 else 'FAIL'
-                detail = '' if status == 'PASS' else f' (exit {result.returncode})'
+                code, text = run_logged(project, name, contract.test, label)
+                status = 'PASS' if code == 0 else 'FAIL'
+                detail = '' if status == 'PASS' else f' (exit {code})'
             except (OSError, ValueError) as error:
-                status, detail = 'FAIL', f' ({error})'
+                status, detail, text = 'FAIL', f' ({error})', str(error)
+            if outputs is not None:
+                outputs[name] = text
         display = 'REUSED' if name in reused else status
         print(f'{display} {name} {label}{detail}', flush=True)
         results[name] = status
