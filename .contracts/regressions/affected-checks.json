@@ -1,4 +1,4 @@
 {
-  "claim": "A changed input reruns the affected contract and its evidence dependents while independent passes are reused",
-  "test": ["python3", "-m", "unittest", "tests.test_affected_contracts.AffectedContracts.test_affected_check_runs_evidence_dependents_and_reuses_independent_passes"]
+  "claim": "Affected checks reuse current independent evidence and run fresh when inputs, runners, or workspace coverage change",
+  "test": ["python3", "-m", "unittest", "tests.test_affected_contracts"]
 }

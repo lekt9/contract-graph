@@ -1,0 +1,4 @@
+{
+  "claim": "Semantic intake finds related guarantees with an exact-input embedding cache; explicit supersession preserves history and checks only active guarantees",
+  "test": ["python3", "-m", "unittest", "tests.test_semantic_intake"]
+}

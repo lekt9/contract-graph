@@ -17,12 +17,30 @@ The filename under `.contracts/regressions/` is the contract name. Use lowercase
 | `on` | Named topics that initiate an event check |
 | `verifier_inputs` | Project-relative test files, fixtures, and configuration pinned during repair. An empty array declares an inline verifier |
 | `repair` | An optional action for `event --repair` or `watch --repair`. Use an argv array to try a command first, `"recall"` to reuse an exact verified repair, or `"review"` to stop for a decision |
+| `scope` | Optional stable boundary for the guarantee, such as `checkout/digital` |
+| `sources` | Prompt, issue, or decision references |
+| `supersedes` | Standing definitions explicitly replaced by this contract |
 
 Use `declare "<claim>" --name <name>` to add a standing definition to a session. Repeat `--requires`, `--uses-evidence-from`, `--input` or `--on` as needed. For isolated repair, repeat `--verifier-input` for each test, fixture or config path, or use `--inline-verifier` for a test contained entirely in the command. Put declaration flags before `--test <runner> <args>`. Check in the test and its definition together.
 
 Use one of `--repair-command 'python3 generate.py'`, `--recall-repair`, or `--review-only` before `--test` to set the repair policy. The command is split into arguments and launched directly. With no policy, the monitor asks Codex to propose a patch.
 
 `graph [name ...]` lists prerequisites, evidence consumers, event registrations, and repair policies. The runner rejects missing dependencies and cycles. `remove <name>` removes a declaration when the requirement is retired. Update its dependents in the same change.
+
+## Match a prompt to existing contracts
+
+```sh
+python3 plugins/drive-contract/scripts/contract.py match \
+  "Visitors can complete a purchase as a guest" --scope checkout/digital
+```
+
+`match` returns ranked JSON with the candidate claim, scope, sources and cosine similarity. Omit `--scope` to search all active contracts. The bundled adapter uses the loopback Memory Index daemon at `127.0.0.1:8082` with `MEMORY_INDEX_API_KEY` or the private local key file described in [setup](integrations.md). A custom adapter can be supplied with `--model <model-and-revision> --embed <program> <args...>` as the last flags. It reads a JSON array of claim strings from stdin and returns a JSON array of vectors in the same order. Use a new model revision when the model or encoding changes.
+
+Identical model, adapter and claim inputs reuse embeddings in the project-local `.contract-runs/semantic-embeddings.sqlite3`. The lookup does not edit contracts or affect `check`. Review candidates for equal behavior, differing scope, or contradiction. Similarity alone cannot distinguish agreement from contradiction.
+
+For the same guarantee, add the new source reference to the existing definition and preserve any new test case. For a changed guarantee, add a new definition with `--scope`, `--source` and `--supersedes <old-name>` before `--test`. Keep the old definition for history. Replacements must use the same scope, and active contracts must point to active prerequisites. When the old contract has dependents, edit the replacement and its dependents together before running the gate. Update conflicting assertions in any separately run suites in the same change.
+
+`check`, `event`, and `watch` run the active definitions. The viewer shows superseded definitions and who replaced them. Multiple replacements of one contract and supersession cycles are rejected. `remove` rejects definitions in a supersession chain so retiring one cannot silently reactivate another.
 
 ## Fresh and affected checks
 

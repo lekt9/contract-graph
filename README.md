@@ -38,6 +38,8 @@ In a project, put one JSON file per standing contract in `.contracts/regressions
 
 Invoke the runner with `--project /path/to/project` before the command when working from another checkout.
 
+Contract Graph verifies itself with `make check`. Its standing contracts include session completion, evidence references and conflicts, cache invalidation, and event-driven repair.
+
 | Command | What it does |
 | --- | --- |
 | `check` | Run the full graph with fresh tests |
@@ -46,13 +48,19 @@ Invoke the runner with `--project /path/to/project` before the command when work
 | `check --affected` | Reuse matching evidence where contracts opt in to caching |
 | `watch` | Watch declared input files and check the affected contracts when they change |
 | `event schema.published --id delivery-42` | Deliver a named event and deduplicate retries with the same ID |
+| `match "guest checkout"` | Find related contracts before adding or revising a guarantee |
 | `view --open` | Open the live graph and task list in a local browser tab |
 
 Use `--repair` on `watch` or `event` to propose a patch from a declared command, a previously verified repair, or Codex. A review-only contract can stop dispatch. An event run includes matching contracts, their downstream dependents, and the prerequisites needed for that selection. A failing prerequisite blocks its dependents. The runner pins the selected verifiers and emits a patch for review after a fresh recheck passes. Redeliver the same event ID to resume interrupted work.
 
 Try the [Unbrowse SDK repair demo](docs/monitoring.md#try-the-unbrowse-sdk-repair-demo) on a scratch copy of a real revision.
 
-## How it connects to an agent
+## Find, then verify
+
+1. **Find the contracts.** The prompt hook surfaces potentially relevant standing contracts before the agent edits. The agent reads the guarantees and decides which apply.
+2. **Verify the work.** The Stop hook asks the agent to check the contracts it armed or whose files it wrote, by name. The monitor (`service install`) checks everything else and reports failures when a session starts.
+
+See [Codex and Claude Code setup](docs/integrations.md) to enable prompt matching.
 
 The Codex plugin integrates with Codex through skills and session hooks. The optional terminal footer reflects contract progress inside Codex. The Contract Graph runner owns the checks and their evidence. A file watcher or external event producer can trigger checks while Codex is closed. With repair enabled, the runner starts Codex in a detached repair worktree. The original checkout stays available for your work while the runner prepares a patch for review.
 
