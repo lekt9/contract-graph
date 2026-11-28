@@ -14,6 +14,56 @@ CLI = Path(__file__).resolve().parents[1] / 'plugins/drive-contract/scripts/cont
 
 
 class ContractView(unittest.TestCase):
+    def test_runs_show_live_event_receipts_and_outcomes(self):
+        with TemporaryDirectory() as directory:
+            project = Path(directory)
+            registry = project / '.contracts/regressions'
+            registry.mkdir(parents=True)
+            (registry / 'ready.json').write_text(json.dumps({
+                'claim': 'The result is ready', 'on': ['result.ready'],
+                'test': [sys.executable, '-c', 'from pathlib import Path; assert Path("ready").exists()'],
+            }))
+            prefix = [sys.executable, str(CLI), '--codex', '--project', directory]
+            with subprocess.Popen([*prefix, 'view', '--tab', 'runs'], stdout=subprocess.PIPE, text=True) as server:
+                try:
+                    url = server.stdout.readline().strip()
+                    self.assertTrue(url.endswith('/#runs'), url)
+                    base = url.removesuffix('#runs')
+                    self.assertIn('Workflow runs', self.fetch(base).decode())
+                    self.assertEqual(json.loads(self.fetch(base + 'runs'))['runs'], [])
+                    state = project / '.contract-runs'
+                    state.mkdir(exist_ok=True)
+                    preview = state / 'product-preview.json'
+                    destination = 'http://127.0.0.1:4242/distribution/'
+                    preview.write_text(json.dumps({'url': destination}))
+                    for path in ['runs', 'graph']:
+                        self.assertEqual(json.loads(self.fetch(base + path))['productPreview'], destination)
+                    preview.write_text(json.dumps({'url': 'http://127.0.0.1:4242@example.com'}))
+                    self.assertIsNone(json.loads(self.fetch(base + 'runs'))['productPreview'])
+
+                    def deliver(topic, delivery, exit_code):
+                        result = subprocess.run([*prefix, 'event', topic, '--id', delivery],
+                                                capture_output=True, text=True, timeout=20)
+                        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+                        return result.stdout
+
+                    deliver('result.ready', 'first-delivery', 1)
+                    (project / 'ready').touch()
+                    deliver('result.ready', 'second-delivery', 0)
+                    self.assertIn('Already processed', deliver('result.ready', 'second-delivery', 0))
+                    deliver('unused.topic', 'third-delivery', 0)
+                    runs = json.loads(self.fetch(base + 'runs'))['runs']
+                    self.assertEqual([run['delivery'] for run in runs], ['third-delivery', 'second-delivery', 'first-delivery'])
+                    self.assertEqual([run['outcome'] for run in runs], ['no-match', 'pass', 'fail'])
+                    self.assertEqual(runs[1]['checks'], [{'name': 'ready', 'status': 'PASS'}])
+                    self.assertEqual(runs[2]['checks'], [{'name': 'ready', 'status': 'FAIL'}])
+                    self.assertTrue((project / runs[1]['receipt']).is_file())
+                    with self.assertRaises(HTTPError) as no_token:
+                        self.fetch(base.rsplit('/', 2)[0] + '/runs')
+                    self.assertEqual(no_token.exception.code, 404)
+                finally:
+                    server.terminate()
+
     def test_view_reads_project_relationships_and_check_history(self):
         with TemporaryDirectory() as directory:
             project = Path(directory)

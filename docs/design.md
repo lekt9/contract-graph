@@ -20,15 +20,15 @@ There are two ways to draw a prerequisite. `requires` says a prerequisite must p
 
 ## What stays in charge
 
-The declaration defines the guarantee. The graph defines what can run and what can wait. The test supplies evidence. The agent supplies judgment and a proposed repair. The recheck decides whether the incident is resolved.
+The declaration defines the guarantee. The graph defines what can run and what can wait. The test supplies evidence. The agent supplies judgment and a proposed repair. The recheck decides whether the proposed repair is ready for review.
 
-A monitor receipts each named delivery locally. The first failed check in an unresolved incident can wake a repair agent. Further events still run checks, and a recorded pass allows a later failure to open a new incident. This limits repeated agent launches while leaving the failure observable. The browser graph and Codex footer display tracked evidence so the person driving the work can see what passed, what failed, and what is waiting.
+A monitor receipts each named delivery locally. The first failed check in an unresolved incident can wake a repair agent. Further events still run checks, and a recorded pass allows a later failure to open a new incident. The runner saves an isolated repair worktree under the event receipt. A retried delivery resumes there. The runner checks the exact proposed patch in a fresh worktree and compares test definitions, verifier files and fixtures with the pinned base before accepting it. The browser graph and Codex footer display tracked evidence so the person driving the work can see what passed, what failed, and what is waiting.
 
 The session workflow retains the archived May 2026 Contract wavefront from `Unbrowse/contract` at `6f698b7458ecfb12d2808fc6ab77fb2f8a693541`. Contract Graph adds standing tests, affected-check planning, persistent check results and event dispatch around that runtime.
 
 ## A contract-native agent
 
-Today the Codex integration uses skills and hooks inside a normal session. The independent monitor can start a Codex session on a failed check, then recheck when it returns. The proposed contract-native loop would consult the graph throughout the session.
+Today the Codex integration uses skills and hooks inside a normal session. The independent monitor can start a Codex session on a failed check, then independently verify the candidate it proposes. The proposed contract-native loop would consult the graph throughout the session.
 
 1. Define an observable outcome and the required checks. Keep reusable guarantees in the project so they can be checked later.
 2. Run the ready checks and give the model the failing assertion, relevant prerequisites, and any usable evidence from earlier work. The model investigates and edits the implementation.

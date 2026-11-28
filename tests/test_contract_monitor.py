@@ -41,26 +41,30 @@ class ContractMonitor(unittest.TestCase):
                 (self.project / '.contract-runs' / 'events').glob('*.json')]
 
     def test_event_fires_dependents_and_repair_wakes_once_until_recovery(self):
-        self.declare('schema', on=['schema.updated'],
+        self.declare('schema', on=['schema.updated'], verifier_inputs=[],
                      test=[sys.executable, '-c', 'from pathlib import Path; assert Path("schema.txt").read_text() == "ok"'])
-        self.declare('client', uses_evidence_from=['schema'], requires=['support'])
-        self.declare('support')
+        self.declare('client', uses_evidence_from=['schema'], requires=['support'], verifier_inputs=[])
+        self.declare('support', verifier_inputs=[])
         self.declare('unrelated')
         source = self.project / 'schema.txt'
         source.write_text('broken')
-        log = self.project / 'agent-log'
+        log = self.project / '.contract-runs' / 'agent-log'
         launcher = self.project / 'codex'
         launcher.write_text(
             f'#!{sys.executable}\n'
             'import json, os, sys\n'
             'from pathlib import Path\n'
             'assert "CODEX_THREAD_ID" not in os.environ\n'
-            'with Path("agent-log").open("a") as log:\n'
+            f'with Path({str(log)!r}).open("a") as log:\n'
             '    print(json.dumps({"argv": sys.argv[1:], "prompt": sys.stdin.read()}), file=log)\n'
             'if Path("repair-now").exists():\n'
             '    Path("schema.txt").write_text("ok")\n'
         )
         launcher.chmod(0o700)
+        subprocess.run(['git', 'init', '-q'], cwd=self.project, check=True)
+        subprocess.run(['git', 'add', '.'], cwd=self.project, check=True)
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        'commit', '-qm', 'fixture'], cwd=self.project, check=True)
 
         first = self.run_cli('event', 'schema.updated', '--id', 'delivery-1', '--repair', expected=1)
         self.assertIn('FAIL schema', first)
@@ -77,17 +81,20 @@ class ContractMonitor(unittest.TestCase):
         source.write_text('broken again')
         (self.project / 'repair-now').touch()
         self.run_cli('event', 'schema.updated', '--id', 'delivery-3', '--repair')
-        self.assertEqual(source.read_text(), 'ok')
+        self.assertEqual(source.read_text(), 'broken again')
         requests = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual(len(requests), 2)
+        receipts = {receipt['delivery']: receipt for receipt in self.receipts()}
         self.assertEqual(requests[0]['argv'],
                          ['--ask-for-approval', 'never', 'exec', '--sandbox', 'workspace-write',
-                          '--cd', str(self.project), '-'])
+                          '--cd', receipts['delivery-1']['repair']['worktree'], '-'])
         self.assertIn('check schema', requests[0]['prompt'])
-        receipts = {receipt['delivery']: receipt for receipt in self.receipts()}
         self.assertEqual(len(receipts), 3)
         self.assertEqual(receipts['delivery-2']['repair']['state'], 'already-attempted')
         self.assertEqual(receipts['delivery-3']['recheck'], {'schema': 'PASS', 'support': 'PASS', 'client': 'PASS'})
+        self.assertEqual(receipts['delivery-3']['repair']['state'], 'verified')
+        self.run_cli('event', 'schema.updated', '--id', 'delivery-4', '--repair', expected=1)
+        self.assertEqual(len(log.read_text().splitlines()), 2)
 
     def test_watch_checks_changed_inputs_and_leaves_other_contracts_alone(self):
         self.declare('model', inputs=['model.txt'],
@@ -120,6 +127,147 @@ class ContractMonitor(unittest.TestCase):
             finally:
                 process.terminate()
                 process.wait(timeout=5)
+
+    def test_watch_with_settle_checks_once_after_a_run_of_edits(self):
+        self.declare('model', inputs=['model.txt'])
+        model = self.project / 'model.txt'
+        model.write_text('v0')
+        with subprocess.Popen(
+            [*self.prefix, 'watch', '--interval', '0.05', '--settle', '0.6'],
+            env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as process:
+            try:
+                self.assertTrue(select.select([process.stdout], [], [], 5)[0], 'watch did not start')
+                self.assertIn('0.6s after the last change', process.stdout.readline())
+                for version in range(1, 6):
+                    model.write_text(f'v{version}')
+                    time.sleep(0.2)
+                self.assertEqual(self.receipts(), [], 'checked while the edits were still coming')
+                deadline = time.monotonic() + 5
+                while not self.receipts() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                time.sleep(0.8)
+                receipts = self.receipts()
+                self.assertEqual(len(receipts), 1)
+                self.assertEqual(receipts[0]['changed_inputs'], {'model': ['model.txt']})
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+
+    def test_tick_checks_tick_subscribers_once_per_window(self):
+        self.declare('ci-green', on=['contract.tick'], test=[sys.executable, '-c', 'raise SystemExit(1)'])
+        self.declare('file-bound', inputs=['x.txt'])
+        first = self.run_cli('tick', '--every', '600', expected=1)
+        self.assertIn('matched ci-green', first)
+        self.assertIn('Already processed', self.run_cli('tick', '--every', '600', expected=1))
+        self.assertEqual([receipt['checks'] for receipt in self.receipts()], [['ci-green']])
+        self.run_cli('tick', '--every', '30', expected=2)
+
+    def test_unresolved_reports_latest_failures_until_a_later_pass(self):
+        sys.path.insert(0, str(CLI.parent))
+        from monitor import unresolved
+        flag = self.project / 'green'
+        self.declare('ci-green', on=['contract.tick'],
+                     test=[sys.executable, '-c', 'from pathlib import Path; assert Path("green").exists()'])
+        self.run_cli('tick', '--every', '600', expected=1)
+        found = unresolved(self.project)
+        self.assertEqual(list(found), ['ci-green'])
+        self.assertEqual(found['ci-green']['topic'], 'contract.tick')
+        self.assertTrue(found['ci-green']['receipt'].endswith('.json'))
+        flag.touch()
+        self.run_cli('check', 'ci-green')
+        self.assertEqual(unresolved(self.project), {})
+
+    def test_service_install_dry_run_writes_a_kept_watcher_and_a_tick_timer(self):
+        out = self.run_cli('service', 'install', '--dry-run', '--settle', '45', '--tick-every', '900')
+        import plistlib
+        plists = [plistlib.loads(chunk.split('\n', 1)[1].encode()) for chunk in out.split('# ')[1:]]
+        watch, tick = plists
+        self.assertTrue(watch['KeepAlive'])
+        self.assertEqual(watch['ProgramArguments'][-3:], ['watch', '--settle', '45'])
+        self.assertEqual(tick['StartInterval'], 900)
+        self.assertEqual(tick['ProgramArguments'][-3:], ['tick', '--every', '900'])
+        for job in plists:
+            self.assertEqual(job['WorkingDirectory'], str(self.project))
+            self.assertNotIn('--repair', job['ProgramArguments'])
+            self.assertIn('/usr/bin', job['EnvironmentVariables']['PATH'])
+            self.assertTrue(job['StandardOutPath'].startswith(str(self.project / '.contract-runs/service')))
+        no_timer = self.run_cli('service', 'install', '--dry-run', '--tick-every', '0')
+        self.assertEqual(no_timer.count('# '), 1)
+
+    def test_repair_agent_is_codex_by_default_and_claude_on_request(self):
+        sys.path.insert(0, str(CLI.parent))
+        import repair
+        os.environ.pop('CONTRACT_REPAIR_AGENT', None)
+        self.assertEqual(repair.agent_command(self.project, 'check x')[:2], ['codex', '--ask-for-approval'])
+        os.environ['CONTRACT_REPAIR_AGENT'] = 'claude'
+        self.addCleanup(os.environ.pop, 'CONTRACT_REPAIR_AGENT', None)
+        command = repair.agent_command(self.project, 'python3 contract.py check x')
+        self.assertEqual(command[:2], ['claude', '-p'])
+        self.assertIn('Bash(python3 contract.py check x)', command[-1])
+        os.environ['CONTRACT_REPAIR_AGENT'] = 'other'
+        with self.assertRaises(ValueError):
+            repair.agent_command(self.project, 'check x')
+
+    def test_session_start_hears_monitor_failures_once_without_being_held(self):
+        self.declare('ci-green', on=['contract.tick'], test=[sys.executable, '-c', 'raise SystemExit(1)'])
+        self.run_cli('tick', '--every', '600', expected=1)
+        session = '0f2b6a3e-9c1d-4e5f-8a7b-6c5d4e3f2a1b'
+
+        def hook(name):
+            done = subprocess.run(
+                [sys.executable, str(CLI.with_name('drive-hook.py')), '--codex'],
+                input=json.dumps({'hook_event_name': name, 'cwd': str(self.project), 'session_id': session,
+                                  'stop_hook_active': False}),
+                capture_output=True, text=True, check=True)
+            self.assertEqual(done.stderr, '')
+            return json.loads(done.stdout) if done.stdout else {}
+
+        started = hook('SessionStart')['hookSpecificOutput']
+        self.assertEqual(started['hookEventName'], 'SessionStart')
+        self.assertIn('ci-green: FAIL', started['additionalContext'])
+        self.assertEqual(hook('SessionStart'), {})
+        self.assertEqual(hook('Stop'), {})
+
+    def test_a_failure_that_passes_on_retry_is_a_flake_not_a_failure(self):
+        counter = self.project / 'runs'
+        self.declare('flaky', on=['contract.tick'], test=[sys.executable, '-c',
+                     'from pathlib import Path; p = Path("runs"); n = int(p.read_text() or 0) if p.exists() else 0; '
+                     'p.write_text(str(n + 1)); raise SystemExit(0 if n else 1)'])
+        self.run_cli('tick', '--every', '600')
+        receipt = self.receipts()[0]
+        self.assertEqual(receipt['results'], {'flaky': 'PASS'})
+        self.assertEqual(receipt['flakes'], ['flaky'])
+        self.assertEqual(counter.read_text(), '2')
+
+    def test_environmental_failures_are_classified_and_never_repaired(self):
+        self.declare('reach-api', on=['contract.tick'], verifier_inputs=[],
+                     test=[sys.executable, '-c', 'print("curl: (6) Could not resolve host: api.example"); raise SystemExit(6)'])
+        self.declare('wrong-sum', on=['contract.tick'], verifier_inputs=[],
+                     test=[sys.executable, '-c', 'print("AssertionError: 2 + 2 != 5"); raise SystemExit(1)'])
+        self.run_cli('tick', '--every', '600', expected=1)
+        receipt = self.receipts()[0]
+        self.assertEqual(receipt['failures']['reach-api']['class'], 'environmental')
+        self.assertEqual(receipt['failures']['wrong-sum']['class'], 'deterministic')
+        self.assertIn('Could not resolve host', receipt['failures']['reach-api']['line'])
+        sys.path.insert(0, str(CLI.parent))
+        from monitor import failure_report
+        _, systemic = failure_report(receipt['results'], {}, 3)
+        self.assertIsNone(systemic)
+
+    def test_many_contracts_failing_one_way_trip_the_circuit_breaker(self):
+        for index in range(4):
+            self.declare(f'call-{index}', on=['contract.tick'], verifier_inputs=[],
+                         test=[sys.executable, '-c', f'print("error: node at 127.0.0.1:{7700 + index} returned status 418"); '
+                               'raise SystemExit(1)'])
+        self.declare('fine', on=['contract.tick'])
+        out = self.run_cli('tick', '--every', '600', expected=1)
+        self.assertIn('Systemic: 4 contracts fail with one cause (same failure)', out)
+        receipt = self.receipts()[0]
+        self.assertEqual(receipt['systemic']['contracts'], [f'call-{index}' for index in range(4)])
+        sys.path.insert(0, str(CLI.parent))
+        from monitor import unresolved
+        self.assertEqual({finding.get('systemic') for finding in unresolved(self.project).values()}, {'same failure'})
 
 
 if __name__ == '__main__':

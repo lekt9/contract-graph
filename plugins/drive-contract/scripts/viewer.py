@@ -1,6 +1,7 @@
-"""A local, read-only view of the standing graph and contract session ledger."""
+"""A local, read-only view of contract graphs, sessions and event receipts."""
 
 from datetime import datetime, timezone
+from heapq import nlargest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
@@ -161,7 +162,80 @@ def read_snapshot(project, requested=None, preferred=None, *, fallback_latest=Tr
     return snapshot
 
 
-def serve(project, *, session=None, open_browser=False):
+def read_runs(project):
+    state = project / '.contract-runs'
+    directory = state / 'events'
+    if state.is_symlink() or directory.is_symlink():
+        raise ValueError('Event receipts must be local to the project')
+    candidates = []
+    for path in directory.glob('*.json'):
+        if not re.fullmatch(r'[a-f0-9]{64}', path.stem) or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            candidates.append((path.stat().st_mtime_ns, path))
+        except FileNotFoundError:
+            continue
+
+    from monitor import read_state
+    runs, warnings = [], []
+    for _, path in nlargest(30, candidates):
+        try:
+            receipt = read_state(path)
+            if receipt:
+                runs.append(summarize_run(project, path, receipt))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            warnings.append(f'Could not read event receipt {path.name}.')
+    return {'project': project.name, 'runs': runs, 'warnings': warnings}
+
+
+def summarize_run(project, path, receipt):
+    state = receipt['state']
+    results = receipt.get('results', {})
+    repair = receipt.get('repair', {})
+    recheck = repair.get('recheck', {})
+    if state != 'completed':
+        outcome = state
+    elif not receipt['checks']:
+        outcome = 'no-match'
+    elif receipt['exit']:
+        outcome = 'fail'
+    else:
+        outcome = 'pass'
+
+    checks = []
+    for name in receipt['checks']:
+        check = {'name': name, 'status': recheck.get(name, results.get(name))}
+        if name in recheck and recheck[name] != results.get(name):
+            check['initial'] = results.get(name)
+        checks.append(check)
+    return {
+        'id': path.stem, 'receipt': path.relative_to(project).as_posix(),
+        'topic': receipt['topic'], 'delivery': receipt['delivery'], 'outcome': outcome,
+        'started': receipt['started'], 'finished': receipt.get('finished'),
+        'triggers': receipt['targets'], 'checks': checks, 'repair': repair.get('state'),
+    }
+
+
+def product_preview(project):
+    directory = project / '.contract-runs'
+    path = directory / 'product-preview.json'
+    if directory.is_symlink() or path.is_symlink() or not path.is_file():
+        return None
+    try:
+        with path.open('rb') as source:
+            record = json.loads(source.read(4097))
+        url = record['url']
+        if not isinstance(url, str) or len(url) > 2048 or any(char.isspace() or ord(char) < 32 for char in url):
+            return None
+        parsed = urlsplit(url)
+        if parsed.scheme == 'http' and parsed.port and parsed.netloc == f'127.0.0.1:{parsed.port}':
+            return url
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
+def serve(project, *, session=None, open_browser=False, tab='map'):
     if not project.is_dir():
         raise ValueError(f'Expected a project directory: {project}')
     token = secrets.token_urlsafe(24)
@@ -193,19 +267,24 @@ def serve(project, *, session=None, open_browser=False):
             if route in STATIC:
                 file, mime = STATIC[route]
                 self.reply(200, mime, (PLUGIN / 'viewer' / file).read_bytes())
-            elif route == 'graph':
+            elif route in {'graph', 'runs'}:
                 try:
-                    selection = parse_qs(path.query).get('session', [None])[0]
-                    data = read_snapshot(project, selection, preferred=session)
+                    if route == 'runs':
+                        data = read_runs(project)
+                    else:
+                        selection = parse_qs(path.query).get('session', [None])[0]
+                        data = read_snapshot(project, selection, preferred=session)
                 except (OSError, ValueError) as error:
                     self.reply(400, 'application/json', json.dumps({'error': str(error)}).encode())
                 else:
+                    data['productPreview'] = product_preview(project)
                     self.reply(200, 'application/json', json.dumps(data).encode())
             else:
                 self.reply(404, 'text/plain', b'Not found')
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
-        url = f'http://127.0.0.1:{server.server_port}/{token}/'
+        fragment = '' if tab == 'map' else f'#{tab}'
+        url = f'http://127.0.0.1:{server.server_port}/{token}/{fragment}'
         print(url, flush=True)
         if open_browser:
             webbrowser.open(url)

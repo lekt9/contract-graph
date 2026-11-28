@@ -1,0 +1,12 @@
+{
+  "claim": "Event repair resumes in the same isolated worktree and only a candidate that passes the pinned verifier is accepted",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_isolated_repair"
+  ],
+  "requires": [
+    "proactive-events"
+  ]
+}

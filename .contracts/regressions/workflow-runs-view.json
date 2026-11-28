@@ -1,0 +1,12 @@
+{
+  "claim": "The workflow runs surface shows live event receipts, per-check outcomes and one entry per delivery",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_view.ContractView.test_runs_show_live_event_receipts_and_outcomes"
+  ],
+  "requires": [
+    "live-graph-view"
+  ]
+}

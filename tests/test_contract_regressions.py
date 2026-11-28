@@ -39,23 +39,42 @@ class ContractRegressions(unittest.TestCase):
         self.assertEqual(outcome.returncode, 0, outcome.stdout + outcome.stderr)
         return outcome.stdout
 
-    def declare(self):
+    def declare(self, *inputs):
         output = self.successful('declare', 'The project emits the expected result',
-                                 '--name', 'expected-result', '--test', f'./{self.test.name}')
+                                 '--name', 'expected-result',
+                                 *(word for path in inputs for word in ('--input', path)),
+                                 '--control', 'echo wrong > result',
+                                 '--test', f'./{self.test.name}')
         return re.search(r'declared: ([a-f0-9]{8})', output).group(1)
 
-    def define(self, name, test, requires=()):
+    def define(self, name, test, requires=(), inputs=()):
         path = self.project / '.contracts/regressions' / f'{name}.json'
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({'claim': name, 'test': test, 'requires': list(requires)}))
+        definition = {'claim': name, 'test': test, 'requires': list(requires)}
+        if inputs:
+            definition['inputs'] = list(inputs)
+        path.write_text(json.dumps(definition))
+
+    def edited(self, *paths, tool='Edit'):
+        """Record in this session's transcript that it wrote these project files, as Claude Code logs a tool use."""
+        transcript = self.project.parent / f'{self.project.name}-{self.session}.jsonl'
+        self.addCleanup(transcript.unlink, missing_ok=True)
+        with transcript.open('a') as log:
+            for path in paths:
+                arguments = ({'command': f'echo x > {path}'} if tool == 'Bash'
+                             else {'file_path': str(self.project / path)})
+                log.write(json.dumps({'cwd': str(self.project), 'message': {'content': [
+                    {'type': 'tool_use', 'id': str(uuid4()), 'name': tool, 'input': arguments}]}}) + '\n')
 
     def stop(self, *, continuation=False):
+        transcript = self.project.parent / f'{self.project.name}-{self.session}.jsonl'
         hook = subprocess.run(
             [sys.executable, str(SCRIPTS / 'drive-hook.py'), '--codex'],
             input=json.dumps({
                 'hook_event_name': 'Stop',
                 'cwd': str(self.project),
                 'session_id': self.session,
+                'transcript_path': str(transcript),
                 'stop_hook_active': continuation,
             }),
             check=True, capture_output=True, text=True,
@@ -72,21 +91,25 @@ class ContractRegressions(unittest.TestCase):
 
         cid = self.declare()
         definition = self.project / '.contracts/regressions/expected-result.json'
-        self.assertEqual(json.loads(definition.read_text()), {
+        saved = json.loads(definition.read_text())
+        self.assertEqual(saved['qualified']['by'], 'control')
+        self.assertEqual(saved['qualified']['control'], 'echo wrong > result')
+        self.assertEqual({key: saved[key] for key in ('claim', 'test')}, {
             'claim': 'The project emits the expected result',
             'test': [f'./{self.test.name}'],
         })
         self.successful('iterate', cid)
-        self.successful('mark', cid, '--proof', 'Project result matched expected')
+        self.successful('mark', cid, '--proof', 'Matched: PASS expected-result exit 0')
         self.assertIn('PASS expected-result', self.successful('check', session=False))
 
-    def test_closed_contract_drives_repair_in_a_fresh_session_until_removed(self):
-        cid = self.declare()
+    def test_closed_contract_drives_repair_in_a_fresh_session_that_wrote_its_inputs_until_removed(self):
+        cid = self.declare('result')
         self.successful('arm', cid)
         self.successful('iterate', cid)
-        self.successful('mark', cid, '--proof', 'Project result matched expected')
+        self.successful('mark', cid, '--proof', 'PASS expected-result exit 0')
         self.behavior.write_text('regression\n')
         self.session = str(uuid4())
+        self.edited('result')
 
         prompt = self.stop()
         self.assertEqual(prompt['decision'], 'block')
@@ -109,6 +132,40 @@ class ContractRegressions(unittest.TestCase):
         self.successful('remove', 'expected-result')
         self.assertIn('No contract regressions', self.successful('check', session=False))
         self.assertEqual(self.stop(), {})
+
+    def test_a_session_that_wrote_nothing_a_contract_reads_is_never_held(self):
+        self.define('reads-result', ['./contract-test'], inputs=['result'])
+        self.define('watches-ci', [sys.executable, '-c', 'raise SystemExit(1)'])
+        self.assertEqual(self.cli('check', session=False).returncode, 1)
+        # Nothing written at all, then only files no contract reads: neither holds the session. The failing
+        # contract is reported once, without a block.
+        told = self.stop()
+        self.assertNotIn('decision', told)
+        self.assertIn('watches-ci: FAIL', told['systemMessage'])
+        self.assertEqual(self.stop(), {})
+        self.edited('notes.md', 'docs/other.txt')
+        self.edited('scratch.log', tool='Bash')
+        self.assertEqual(self.stop(), {})
+        # A contract with no inputs watches outside state: no edit in a session reaches it.
+        self.behavior.write_text('regression\n')
+        self.assertEqual(self.stop(), {})
+
+    def test_writing_an_input_holds_the_session_for_that_contract_and_its_dependents_only(self):
+        self.define('reads-result', ['./contract-test'], inputs=['result'])
+        self.define('needs-reads-result', [sys.executable, '-c', 'print("dependent-ran")'], ['reads-result'])
+        self.define('elsewhere', [sys.executable, '-c', 'raise SystemExit(1)'], inputs=['other/**/*.txt'])
+        self.edited('result', tool='Bash')
+        prompt = self.stop()
+        self.assertEqual(prompt['decision'], 'block')
+        self.assertIn('check needs-reads-result reads-result', prompt['reason'])
+        self.assertNotIn('elsewhere', prompt['reason'])
+        self.assertNotIn('--affected', prompt['reason'])
+        # The named check the hook asks for is what lets the session stop, though 'elsewhere' still fails.
+        self.successful('check', 'needs-reads-result', 'reads-result')
+        self.assertEqual(self.stop(continuation=True), {})
+        # Once its writes reach every contract, the session is asked for the whole affected check.
+        self.edited('other/deep/x.txt')
+        self.assertIn('check --affected', self.stop()['reason'])
 
     def test_missing_registered_test_fails_until_contract_is_removed(self):
         cid = self.declare()
@@ -133,7 +190,8 @@ class ContractRegressions(unittest.TestCase):
 
         graph = self.successful('graph', 'a-customer-flow', 'b-admin-flow', session=False)
         self.assertEqual(graph.splitlines(), [
-            'c-unit <- (none)', 'a-customer-flow <- c-unit', 'b-admin-flow <- c-unit',
+            'c-unit <- (none) [gate: unproven]', 'a-customer-flow <- c-unit [gate: unproven]',
+            'b-admin-flow <- c-unit [gate: unproven]',
         ])
         passed = self.successful('check', 'a-customer-flow', 'b-admin-flow', session=False)
         self.assertEqual(passed.count('PASS c-unit'), 1)
@@ -164,6 +222,42 @@ class ContractRegressions(unittest.TestCase):
         self.assertEqual(cycle.returncode, 2)
         self.assertIn('a -> b -> a', cycle.stderr)
         self.assertEqual(cycle.stdout, '')
+
+    def test_a_test_that_passes_and_cannot_be_made_to_fail_is_refused(self):
+        refused = self.cli('declare', 'Always true', '--name', 'vacuous', '--test', 'true')
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn('has not been seen to fail', refused.stderr)
+        self.assertFalse((self.project / '.contracts/regressions/vacuous.json').exists())
+        still = self.cli('declare', 'Always true', '--name', 'vacuous', '--control', 'echo wrong > result',
+                         '--test', 'true')
+        self.assertEqual(still.returncode, 2)
+        self.assertIn('your --control (the test still passed)', still.stderr)
+        kept = self.successful('declare', 'Watches outside state', '--name', 'outside',
+                               '--unqualified', 'CI is green now; no local control', '--test', 'true')
+        self.assertIn('gate: unqualified', kept)
+        saved = json.loads((self.project / '.contracts/regressions/outside.json').read_text())
+        self.assertEqual(saved['qualified']['reason'], 'CI is green now; no local control')
+
+    def test_pre_work_and_empty_world_both_qualify_a_gate(self):
+        self.behavior.write_text('not yet\n')
+        before = self.successful('declare', 'Declared before the work', '--name', 'pre-work',
+                                 '--test', f'./{self.test.name}')
+        self.assertIn('gate: pre-work (exit 1)', before)
+        self.behavior.write_text('expected\n')
+        emptied = self.successful('declare', 'Reads its input', '--name', 'empty-world', '--input', 'result',
+                                  '--test', f'./{self.test.name}')
+        self.assertIn('gate: empty-world', emptied)
+        self.assertEqual(self.behavior.read_text(), 'expected\n', 'the control touched the real project')
+
+    def test_mark_needs_a_verbatim_line_of_the_fresh_run_log(self):
+        cid = self.declare()
+        self.successful('iterate', cid)
+        log = self.project / '.contract-runs/logs/expected-result.log'
+        self.assertIn('PASS expected-result exit 0', log.read_text())
+        paraphrase = self.cli('mark', cid, '--proof', 'It passed, the result matched what we wanted')
+        self.assertEqual(paraphrase.returncode, 1, paraphrase.stdout + paraphrase.stderr)
+        self.assertIn('quote at least one whole line', paraphrase.stderr)
+        self.successful('mark', cid, '--proof', 'Run log: PASS expected-result exit 0')
 
 
 if __name__ == '__main__':

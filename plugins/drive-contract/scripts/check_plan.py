@@ -66,10 +66,10 @@ def checkout_files(project):
     return files
 
 
-def input_files(project, contract, checkout):
+def input_files(project, patterns, checkout):
     files = {}
     missing = []
-    for pattern in contract.inputs:
+    for pattern in patterns:
         expanded = [path for path in project.glob(pattern)
                     if included(path.relative_to(project)) and (path.is_file() or path.is_symlink())]
         if not expanded:
@@ -136,7 +136,7 @@ def make_plan(project, contracts, history, *, affected, compare_runner=True):
     unavailable = {}
     for contract in contracts:
         try:
-            inputs[contract.name], missing = input_files(project, contract, checkout)
+            inputs[contract.name], missing = input_files(project, contract.inputs, checkout)
             if missing:
                 unavailable[contract.name] = f'no files match {describe(missing)}'
         except (OSError, RuntimeError, ValueError) as error:

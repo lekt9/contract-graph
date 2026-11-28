@@ -11,7 +11,7 @@ codex plugin marketplace add /absolute/path/to/contract-graph
 codex plugin add drive-contract@contract-archive
 ```
 
-Start a fresh Codex session. Use `/hooks` to review the plugin's PostToolUse and Stop hooks. Invoke `$drive-contract:contract-drive` to declare and drive an outcome. Invoke `$drive-contract:contract-graph` to open the live viewer.
+Start a fresh Codex session. Use `/hooks` to review the plugin's PostToolUse and Stop hooks. Invoke `$drive-contract:contract-drive` to declare and drive an outcome. Invoke `$drive-contract:contract-graph` to open the live viewer. Invoke `$drive-contract:run-workflow` to run or resume a project workflow with its own command, durable receipts, and standing contract gates.
 
 The native terminal footer shows the current thread's progress, failures, blockers and immediate dependencies. Register the provider on the machine that runs the Codex app server.
 
@@ -41,3 +41,7 @@ Start a fresh session and invoke `/drive-contract:drive <outcome>`. The archived
 ## Live browser view
 
 From a project, use `view --open` to open the read-only local viewer. Switch between the **Neuron map** and **Task list** and pick a session or the standing graph. Select a contract to inspect its claim, evidence, last check, and incoming or outgoing links. Filter for prerequisites, evidence use, containment, blockers and related session relationships. The view refreshes as check history and the session ledger change. Stop the viewer process with Ctrl+C.
+
+Open `view --tab runs --open` to start on **Runs**. The viewer lists up to 30 recent event deliveries, including file watcher events. Select a delivery to see its result, triggered contracts, individual checks, and receipt path. Select a check to open the corresponding standing contract. The viewer reads the local receipts as the runner updates them.
+
+Use `$drive-contract:build-workflow` to build the product interface and verify its primary user journey. A project can link the running preview from **Open product** by writing `.contract-runs/product-preview.json` with a `url` at `http://127.0.0.1:<port>`. Keep the preview process running while the link is in use.

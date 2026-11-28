@@ -15,10 +15,14 @@ The filename under `.contracts/regressions/` is the contract name. Use lowercase
 | `inputs` | Project-relative files or globs for file watching and optional caching |
 | `cache` | Set to `true` to reuse passing results for a deterministic check with declared inputs |
 | `on` | Named topics that initiate an event check |
+| `verifier_inputs` | Project-relative test files, fixtures, and configuration pinned during repair. An empty array declares an inline verifier |
+| `repair` | An optional action for `event --repair` or `watch --repair`. Use an argv array to try a command first, `"recall"` to reuse an exact verified repair, or `"review"` to stop for a decision |
 
-Use `declare "<claim>" --name <name>` to add a standing definition to a session. Repeat `--requires`, `--uses-evidence-from`, `--input` or `--on` as needed. Put them and optional `--cache` before `--test <runner> <args>`. Check in the test and its definition together.
+Use `declare "<claim>" --name <name>` to add a standing definition to a session. Repeat `--requires`, `--uses-evidence-from`, `--input` or `--on` as needed. For isolated repair, repeat `--verifier-input` for each test, fixture or config path, or use `--inline-verifier` for a test contained entirely in the command. Put declaration flags before `--test <runner> <args>`. Check in the test and its definition together.
 
-`graph [name ...]` lists prerequisites, evidence consumers, and event registrations. The runner rejects missing dependencies and cycles. `remove <name>` removes a declaration when the requirement is retired. Update its dependents in the same change.
+Use one of `--repair-command 'python3 generate.py'`, `--recall-repair`, or `--review-only` before `--test` to set the repair policy. The command is split into arguments and launched directly. With no policy, the monitor asks Codex to propose a patch.
+
+`graph [name ...]` lists prerequisites, evidence consumers, event registrations, and repair policies. The runner rejects missing dependencies and cycles. `remove <name>` removes a declaration when the requirement is retired. Update its dependents in the same change.
 
 ## Fresh and affected checks
 
