@@ -1,0 +1,21 @@
+{
+  "claim": "A service installed from a plugin copy runs from a kept runtime under ~/.contracts/runtime, and keeps running after that copy is deleted; one installed from a git checkout runs the checkout",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_monitor.ContractMonitor.test_a_service_installed_from_a_plugin_copy_survives_the_copy_being_deleted",
+    "tests.test_contract_monitor.ContractMonitor.test_a_service_installed_from_a_git_checkout_runs_the_checkout"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/service.py",
+    "tests/test_contract_monitor.py"
+  ],
+  "role": "behavioral",
+  "against": "0684225d",
+  "qualified": {
+    "at": "2026-11-30T10:50:09.151048+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

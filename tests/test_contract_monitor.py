@@ -1,4 +1,6 @@
 import json
+import plistlib
+import shutil
 import os
 from pathlib import Path
 import select
@@ -228,6 +230,60 @@ class ContractMonitor(unittest.TestCase):
         self.assertIn('ci-green: FAIL', started['additionalContext'])
         self.assertEqual(hook('SessionStart'), {})
         self.assertEqual(hook('Stop'), {})
+
+    def installed_copy(self, version='9.9.9'):
+        """The plugin as a plugin manager installs it: a versioned folder outside any git checkout."""
+        cache = Path(tempfile.mkdtemp(prefix='plugin-cache-'))
+        self.addCleanup(shutil.rmtree, cache, ignore_errors=True)
+        copy = cache / 'drive-contract' / version
+        shutil.copytree(CLI.parents[1], copy, ignore=shutil.ignore_patterns('__pycache__'))
+        manifest = copy / '.claude-plugin/plugin.json'
+        manifest.write_text(json.dumps({**json.loads(manifest.read_text()), 'version': version}))
+        runtime = Path(tempfile.mkdtemp(prefix='contract-runtime-'))
+        self.addCleanup(shutil.rmtree, runtime, ignore_errors=True)
+        self.env['CONTRACT_RUNTIME_HOME'] = str(runtime)
+        return cache, copy, runtime
+
+    def test_a_service_installed_from_a_plugin_copy_survives_the_copy_being_deleted(self):
+        self.declare('ok', test=[sys.executable, '-c', 'pass'], on=['contract.tick'])
+        cache, copy, runtime = self.installed_copy()
+        # What `service install` does before it writes the jobs.
+        kept = subprocess.run(
+            [sys.executable, '-c', 'import service; print(service.kept_script(copy=True))'],
+            cwd=copy / 'scripts', env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+        self.assertTrue(kept.startswith(str(runtime)), kept)
+        self.assertIn('9.9.9', kept)
+        plan = subprocess.run([sys.executable, str(copy / 'scripts/contract.py'), '--project', str(self.project),
+                               'service', 'install', '--dry-run'], env=self.env, capture_output=True, text=True)
+        self.assertIn(kept, plan.stdout)
+        self.assertNotIn(str(cache), plan.stdout)
+        # The plugin manager upgrades and deletes the copy the service was installed from: the job still runs.
+        shutil.rmtree(cache)
+        ran = subprocess.run([sys.executable, '-B', kept, '--project', str(self.project), 'check'],
+                             env=self.env, capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertIn('PASS ok', ran.stdout)
+
+    def test_a_service_installed_from_a_git_checkout_runs_the_checkout(self):
+        kept = subprocess.run([sys.executable, '-c', 'import service; print(service.kept_script())'],
+                              cwd=CLI.parent, env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(kept, str(CLI))
+
+    def test_service_status_says_when_a_job_runs_a_script_that_is_gone(self):
+        agents = Path(tempfile.mkdtemp(prefix='launch-agents-'))
+        self.addCleanup(shutil.rmtree, agents, ignore_errors=True)
+        self.env['CONTRACT_LAUNCH_AGENTS'] = str(agents)
+        listing = subprocess.run(
+            [sys.executable, '-c', 'import json, sys, service; from pathlib import Path; '
+             'print(json.dumps(service.labels(Path(sys.argv[1]))))', str(self.project)],
+            cwd=CLI.parent, env=self.env, capture_output=True, text=True, check=True)
+        label = json.loads(listing.stdout)['tick']
+        gone = '/nowhere/drive-contract/1.0.0/scripts/contract.py'
+        (agents / f'{label}.plist').write_bytes(plistlib.dumps({'Label': label, 'ProgramArguments': [
+            sys.executable, '-B', gone, '--project', str(self.project), 'tick', '--every', '600']}))
+        status = subprocess.run([*self.prefix, 'service', 'status'], env=self.env, capture_output=True, text=True)
+        self.assertIn(f'tick runs {gone}, which is gone', status.stdout)
+        self.assertIn('service install', status.stdout)
 
     def test_session_start_reports_many_monitor_failures_in_one_short_line(self):
         for index in range(12):
