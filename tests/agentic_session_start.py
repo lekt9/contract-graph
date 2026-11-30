@@ -1,11 +1,11 @@
 """A real Claude Code session that starts in a project with many failing outside-state contracts hears one short line.
 
-    python3 tests/agentic_session_start.py [--plugin-dir DIR] [--limit 400] [--model haiku]
+    python3 tests/agentic_session_start.py [--plugin-dir DIR] [--limit 250] [--model haiku]
 
 Builds a scratch project with 12 standing contracts on `contract.tick` that fail, runs one monitor tick (as the
 launchd timer would), then starts `claude -p` there with only the given plugin loaded (no user settings), and reads
 what the SessionStart hook added to that session's own transcript. Exits 0 when it is one line of at most `--limit`
-characters, 1 when longer, 2 when claude could not run. Spends one short model turn.
+characters before its detail command (whose length is the install path's), 1 when longer, 2 when claude could not run. Spends one short model turn.
 """
 import argparse
 import json
@@ -38,7 +38,7 @@ def injected(session):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--plugin-dir', type=Path, default=PLUGIN)
-    parser.add_argument('--limit', type=int, default=400)
+    parser.add_argument('--limit', type=int, default=250)
     parser.add_argument('--model', default='haiku')
     args = parser.parse_args()
     plugin = args.plugin_dir.resolve()
@@ -73,9 +73,10 @@ def main():
             return 2
         report = '\n'.join(text for text in texts if 'contract' in text.lower())
         lines = report.count('\n') + 1 if report else 0
-        verdict = 'PASS' if report and lines == 1 and len(report) <= args.limit else 'FAIL'
-        print(f'{verdict} session start added {len(report)} characters in {lines} line(s) about contracts '
-              f'(limit {args.limit}, one line); transcript {transcript}')
+        summary = report.partition(' Detail: ')[0]
+        verdict = 'PASS' if report and lines == 1 and len(summary) <= args.limit else 'FAIL'
+        print(f'{verdict} session start added {len(report)} characters in {lines} line(s) about contracts, '
+              f'{len(summary)} before its detail command (limit {args.limit}, one line); transcript {transcript}')
         print(f'  heard: {report[:600]}')
         return 0 if verdict == 'PASS' else 1
 

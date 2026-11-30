@@ -241,7 +241,10 @@ class ContractMonitor(unittest.TestCase):
             capture_output=True, text=True, check=True)
         report = json.loads(done.stdout)['hookSpecificOutput']['additionalContext']
         self.assertNotIn('\n', report)
-        self.assertLessEqual(len(report), 400, report)
+        # The summary is short however many fail; the detail command after it is as long as the install's path.
+        summary, _, detail = report.partition(' Detail: ')
+        self.assertLessEqual(len(summary), 250, report)
+        self.assertTrue(detail.endswith('service status'), report)
         self.assertIn('12 standing contract', report)
         self.assertIn('service status', report)
 
