@@ -1,5 +1,5 @@
 {
-  "claim": "Session start reports any number of failing monitor contracts in one line of at most 400 characters, naming the command for detail",
+  "claim": "Session start reports any number of failing monitor contracts in one line whose summary is at most 250 characters, ending with the command for detail",
   "test": [
     "python3",
     "-m",

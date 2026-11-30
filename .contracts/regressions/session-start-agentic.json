@@ -1,5 +1,5 @@
 {
-  "claim": "A real headless Claude Code session that starts beside 12 failing outside-state contracts hears them in one line of at most 400 characters",
+  "claim": "A real headless Claude Code session that starts beside 12 failing outside-state contracts hears them in one line whose summary is at most 250 characters",
   "test": [
     "python3",
     "tests/agentic_session_start.py"
