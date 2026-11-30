@@ -144,3 +144,42 @@ with patch('semantic_intake.match', return_value=[
         rejected = subprocess.run(args, cwd=CLI.parent, env=env, capture_output=True, text=True)
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn('Expected a private key file', rejected.stderr)
+
+    def test_prompt_hook_points_a_rule_case_at_its_rule_file(self):
+        rule = self.project / '.contracts/rules/flow.json'
+        rule.parent.mkdir(parents=True, exist_ok=True)
+        rule.write_text(json.dumps({'cases': ['guest'], 'claim': 'A {case} can check out', 'test': ['true']}))
+        program = '''
+import json
+import runpy
+import sys
+from unittest.mock import patch
+
+hook = runpy.run_path(sys.argv[1])['handle']
+with patch('semantic_intake.match', return_value=[{'name': 'flow-guest', 'similarity': 0.7}]):
+    hook(json.load(sys.stdin))
+'''
+        result = subprocess.run(
+            [sys.executable, '-c', program, str(CLI.with_name('drive-hook.py'))], cwd=CLI.parent, text=True,
+            capture_output=True, env=dict(os.environ, HOME=str(self.project), MEMORY_INDEX_API_KEY='test-key'),
+            input=json.dumps({'hook_event_name': 'UserPromptSubmit', 'cwd': str(self.project),
+                              'prompt': 'Let a guest check out'}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+        self.assertIn('.contracts/rules/flow.json', context)
+        self.assertNotIn('.contracts/regressions/flow-guest.json', context)
+
+    def test_the_memory_index_address_comes_from_a_private_config_file_unless_set(self):
+        config = self.project / '.config/contract-graph/memory-index-url'
+        config.parent.mkdir(parents=True, exist_ok=True)
+        program = 'from embed_memory_index import memory_index_url; print(memory_index_url())'
+        def address(**env):
+            done = subprocess.run([sys.executable, '-c', program], cwd=CLI.parent, capture_output=True, text=True,
+                                  env={**{k: v for k, v in os.environ.items() if k != 'MEMORY_INDEX_URL'},
+                                       'HOME': str(self.project), **env})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return done.stdout.strip()
+        self.assertEqual(address(), 'http://127.0.0.1:8082')
+        config.write_text('http://127.0.0.1:18082/\n')
+        self.assertEqual(address(), 'http://127.0.0.1:18082')
+        self.assertEqual(address(MEMORY_INDEX_URL='http://127.0.0.1:9000'), 'http://127.0.0.1:9000')

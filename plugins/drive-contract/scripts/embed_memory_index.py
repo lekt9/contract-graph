@@ -29,6 +29,21 @@ def memory_index_key():
     return path.read_text().strip()
 
 
+DEFAULT_URL = 'http://127.0.0.1:8082'
+
+
+def memory_index_url():
+    """Where the Memory Index daemon answers: MEMORY_INDEX_URL, else ~/.config/contract-graph/memory-index-url (a hook
+    may inherit no environment), else the loopback default."""
+    address = os.environ.get('MEMORY_INDEX_URL', '').strip()
+    if not address:
+        try:
+            address = (Path.home() / '.config/contract-graph/memory-index-url').read_text().strip()
+        except OSError:
+            address = ''
+    return (address or DEFAULT_URL).rstrip('/')
+
+
 def main():
     texts = json.load(sys.stdin)
     key = memory_index_key()
@@ -38,7 +53,7 @@ def main():
     vectors = []
     for start in range(0, len(texts), 64):
         payload = json.dumps({'texts': texts[start:start + 64], 'kind': 'document'}).encode()
-        request = Request(os.environ.get('MEMORY_INDEX_URL', 'http://127.0.0.1:8082').rstrip('/') + '/embed', payload, {
+        request = Request(memory_index_url() + '/embed', payload, {
             'Authorization': f'Bearer {key}', 'Content-Type': 'application/json',
         })
         with opener.open(request, timeout=45) as response:

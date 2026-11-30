@@ -164,9 +164,14 @@ def prompt_context(event):
     matches = match(project, prompt[:8000], None, DEFAULT_MODEL, default_adapter(), 3, timeout=3)
     candidates = [item['name'] for item in matches if item['similarity'] >= 0.50]
     if candidates:
-        paths = ', '.join(f'.contracts/regressions/{name}.json' for name in candidates)
+        from regressions import source_path
+        contracts = load(project)
+        paths = ', '.join(dict.fromkeys(
+            str(source_path(project, contracts[name]).relative_to(project)) if name in contracts
+            else f'.contracts/regressions/{name}.json' for name in candidates))
         send('UserPromptSubmit', f'Standing contracts that may apply to this prompt: {paths}\n'
-             'Read these guarantees before editing; the Stop hook asks for their checks only if you write their files.')
+             'Read these guarantees before editing. The Stop hook asks for checks only of contracts whose files you '
+             'write, never of one on outside state.')
 
 
 def check_regressions(run, event, continuation=None):
