@@ -56,10 +56,10 @@ class ContractRegressions(unittest.TestCase):
                                  '--test', f'./{self.test.name}')
         return re.search(r'declared: ([a-f0-9]{8})', output).group(1)
 
-    def define(self, name, test, requires=(), inputs=()):
+    def define(self, name, test, requires=(), inputs=(), **fields):
         path = self.project / '.contracts/regressions' / f'{name}.json'
         path.parent.mkdir(parents=True, exist_ok=True)
-        definition = {'claim': name, 'test': test, 'requires': list(requires)}
+        definition = {'claim': name, 'test': test, 'requires': list(requires), **fields}
         if inputs:
             definition['inputs'] = list(inputs)
         path.write_text(json.dumps(definition))
@@ -175,6 +175,53 @@ class ContractRegressions(unittest.TestCase):
         # Once its writes reach every contract, the session is asked for the whole affected check.
         self.edited('other/deep/x.txt')
         self.assertIn('check --affected', self.stop()['reason'])
+
+    def test_a_contract_on_outside_state_never_holds_the_session_that_declared_or_edited_it(self):
+        # A session that writes a watch on CI (its definition, or the verifier it reads) can't move CI by editing.
+        verifier = self.project / '.contracts/verify_ci.py'
+        verifier.parent.mkdir(parents=True, exist_ok=True)
+        verifier.write_text('raise SystemExit(1)\n')
+        self.define('ci-green', [sys.executable, '.contracts/verify_ci.py'], inputs=['.contracts/verify_ci.py'],
+                    on=['contract.tick'])
+        self.define('pr-merged', [sys.executable, '-c', 'raise SystemExit(1)'])
+        self.assertEqual(self.cli('check', session=False).returncode, 1)
+        self.edited('.contracts/regressions/ci-green.json', '.contracts/regressions/pr-merged.json',
+                    '.contracts/verify_ci.py')
+        told = self.stop()
+        self.assertNotIn('decision', told)
+        self.assertNotIn('decision', self.stop(continuation=True))
+
+    def test_a_settled_drive_holds_the_session_only_for_contracts_its_writes_reach(self):
+        self.define('elsewhere', [sys.executable, '-c', 'raise SystemExit(1)'], inputs=['other/*.txt'])
+        self.assertEqual(self.cli('check', 'elsewhere', session=False).returncode, 1)
+        cid = self.declare('result')
+        self.successful('arm', cid)
+        self.successful('iterate', cid)
+        self.successful('mark', cid, '--proof', 'PASS expected-result exit 0')
+        self.edited('result')
+        settled = self.stop()
+        if settled.get('decision') == 'block':
+            self.assertNotIn('elsewhere', settled['reason'])
+            self.assertNotIn('--affected', settled['reason'])
+
+    def test_the_same_failures_with_no_new_edit_hold_the_session_once(self):
+        self.define('reads-result', ['./contract-test'], inputs=['result'])
+        self.behavior.write_text('regression\n')
+        self.edited('result')
+        self.assertEqual(self.stop()['decision'], 'block')
+        self.assertEqual(self.cli('check', 'reads-result').returncode, 1)
+        self.assertIn('Repair these failing contracts', self.stop(continuation=True)['reason'])
+        # The agent changed nothing and checked again: the same failure is not a reason to hold it again.
+        self.assertEqual(self.cli('check', 'reads-result').returncode, 1)
+        released = self.stop(continuation=True)
+        self.assertNotIn('decision', released)
+        self.assertIn('reads-result', released.get('systemMessage', ''))
+        # Nor does the next prompt start the loop over while nothing has changed.
+        self.assertNotIn('decision', self.stop())
+        # A new edit to what it reads is new work: the session is held for it again.
+        self.behavior.write_text('regression again\n')
+        self.edited('result')
+        self.assertEqual(self.stop().get('decision'), 'block')
 
     def test_missing_registered_test_fails_until_contract_is_removed(self):
         cid = self.declare()
@@ -323,6 +370,51 @@ class ContractRegressions(unittest.TestCase):
         inhibited = self.cli('mark', alternative, '--proof', 'PASS alternative exit 0')
         self.assertEqual(inhibited.returncode, 1, inhibited.stdout + inhibited.stderr)
         self.assertIn('inhibit', (inhibited.stdout + inhibited.stderr).lower())
+
+    def rule(self, name, **template):
+        path = self.project / '.contracts/rules' / f'{name}.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(template))
+        return path
+
+    def test_a_rule_expands_to_one_contract_per_case(self):
+        (self.project / 'expired').write_text('ok\n')
+        (self.project / 'revoked').write_text('broken\n')
+        self.define('session-validation', ['./contract-test'])
+        self.rule('session-redirect', cases=['revoked', 'expired'],
+                  claim='A {case} session redirects to sign-in',
+                  test=['sh', '-c', 'grep -qx ok {case}'], requires=['session-validation'], inputs=['{case}'])
+        graph = self.successful('graph', session=False).splitlines()
+        self.assertIn('session-redirect-expired <- session-validation [gate: unproven]', graph)
+        self.assertIn('session-redirect-revoked <- session-validation [gate: unproven]', graph)
+        red = self.cli('check', session=False)
+        self.assertEqual(red.returncode, 1, red.stdout + red.stderr)
+        self.assertIn('PASS session-redirect-expired A expired session redirects to sign-in', red.stdout)
+        self.assertIn('FAIL session-redirect-revoked', red.stdout)
+        removed = self.cli('remove', 'session-redirect-revoked', session=False)
+        self.assertEqual(removed.returncode, 2)
+        self.assertIn('Remove its case from that rule', removed.stderr)
+
+    def test_a_rule_case_cannot_reuse_a_defined_name_and_cases_must_be_names(self):
+        self.define('flow-a', ['./contract-test'])
+        self.rule('flow', cases=['a'], claim='{case}', test=['true'])
+        clash = self.cli('check', session=False)
+        self.assertEqual(clash.returncode, 2)
+        self.assertIn('flow-a from flow.json is already defined in .contracts/regressions/flow-a.json', clash.stderr)
+        self.rule('flow', cases=['Bad Name'], claim='{case}', test=['true'])
+        self.assertIn('cases must be a nonempty list', self.cli('graph', session=False).stderr)
+
+    def test_writing_a_rule_input_or_the_rule_holds_the_session_for_its_cases(self):
+        (self.project / 'expired').write_text('ok\n')
+        self.rule('session-redirect', cases=['expired', 'revoked'], claim='A {case} session redirects',
+                  test=['sh', '-c', 'grep -qx ok {case}'], inputs=['{case}'])
+        self.edited('expired')
+        held = self.stop()
+        self.assertIn('check session-redirect-expired', held['reason'])
+        self.assertNotIn('revoked', held['reason'])
+        self.session = str(uuid4())
+        self.edited('.contracts/rules/session-redirect.json')
+        self.assertIn('check --affected', self.stop()['reason'])
 
 
 if __name__ == '__main__':

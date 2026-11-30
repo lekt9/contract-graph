@@ -74,6 +74,11 @@ def read_snapshot(project, requested=None, preferred=None, *, fallback_latest=Tr
             contracts[path.stem] = regressions.read_contract(project, path)
         except (OSError, ValueError) as error:
             snapshot['warnings'].append(f'{path.name}: {error}')
+    for path in regressions.rule_files(project):
+        try:
+            contracts.update((contract.name, contract) for contract in regressions.expand_rule(project, path))
+        except (OSError, ValueError) as error:
+            snapshot['warnings'].append(f'{path.name}: {error}')
     replaced_by = {}
     try:
         replaced_by = regressions.replacements(contracts)

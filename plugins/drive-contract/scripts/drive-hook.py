@@ -8,9 +8,10 @@ from pathlib import Path
 import sys
 
 from drive_session import Run, SATISFIED, node, rows, wave_lines, next_step
-from regressions import definitions, load
-from scope import reached
+from regressions import declaration_files, load, standing_names
+from scope import reached, session_writes, writes_digest
 
+PLUGIN_SCRIPTS = Path(__file__).resolve().parent
 MAX_BLOCKS = 40
 MAX_STALLS = 2
 CODEX = '--codex' in sys.argv[1:]
@@ -52,21 +53,19 @@ def monitor_news(run):
     seen.write_text(fingerprint)
     if not found:
         return ['The contract monitor now finds every standing contract passing.']
-    lines = [f'The contract monitor finds {len(found)} standing contract(s) failing in {run.project} '
-             '(not held on this session; fix only if your task touches them):']
-    systemic = sorted(name for name, finding in found.items() if finding.get('systemic'))
-    if systemic:
-        first = found[systemic[0]]
-        lines.append(f'- {len(systemic)} of them share one cause ({first["systemic"]}): {first.get("line", "")} '
-                     f'[{", ".join(systemic)}]' + (f' (receipt {first["receipt"]})' if first.get('receipt') else ''))
-    for name, finding in sorted(found.items()):
-        if name in systemic:
-            continue
-        lines.append(f'- {name}: {finding["status"]}' + (f' ({finding["class"]})' if finding.get('class') else '')
-                     + (f': {finding["line"]}' if finding.get('line') else '')
-                     + (f', verified patch waiting: {finding["patch"]}' if finding.get('patch') else '')
-                     + (f' (receipt {finding["receipt"]})' if finding.get('receipt') else ''))
-    return lines
+    return [one_line(run, found)]
+
+
+def one_line(run, found):
+    """The monitor's failures as one short line: how many, a few names, a shared cause, the command for detail."""
+    names = sorted(found)
+    shown = ', '.join(f'{name}: {found[name]["status"]}' for name in names[:2])
+    more = f' (+{len(names) - 2} more)' if len(names) > 2 else ''
+    systemic = [name for name in names if found[name].get('systemic')]
+    shared = f'; {len(systemic)} share one cause: {found[systemic[0]]["systemic"]}' if systemic else ''
+    return (f'Contract monitor: {len(names)} standing contract(s) failing, none held on this session: '
+            f'{shown}{more}{shared}. Detail: python3 {PLUGIN_SCRIPTS / "contract.py"} --project {run.project} '
+            'service status')
 
 
 def handle(event):
@@ -105,7 +104,7 @@ def handle(event):
             if name == 'PostToolUse':
                 send(name, '\n'.join(['Contract drive settled.'] + signal))
             else:
-                regression_stop(run, event.get('stop_hook_active', False))
+                scoped_stop(run, event)
             return
 
         if name == 'PostToolUse' and not signal:
@@ -117,7 +116,7 @@ def handle(event):
             run.state_file.unlink()
             warning = f'Contract drive {root} disarmed after removal or supersession of {", ".join(removed)}.'
             if name == 'Stop':
-                regression_stop(run, event.get('stop_hook_active', False), warning=warning)
+                scoped_stop(run, event, warning=warning)
             else:
                 send(name, None, warning)
             return
@@ -170,30 +169,37 @@ def prompt_context(event):
              'Read these guarantees before editing; the Stop hook asks for their checks only if you write their files.')
 
 
-def standing_names(project):
-    try:
-        return set(load(project))
-    except (OSError, ValueError):
-        # Let the CLI surface registry errors during the Stop check.
-        return {path.stem for path in definitions(project)}
-
-
-def check_regressions(run, event, continuation):
+def check_regressions(run, event, continuation=None):
     """A session that armed no drive is held only for the contracts its own writes reach (scope.reached)."""
-    if not definitions(run.project):
-        return
-    names = reached(run.project, list(load(run.project).values()), event.get('transcript_path'), event['cwd'],
-                    event.get('touched_files') or ())
-    if not names:
-        news = monitor_news(run)
-        if news:
-            send('Stop', None, '\n'.join(news))
+    if not declaration_files(run.project):
         return
     with run.lock():
-        regression_stop(run, continuation, names=names)
+        scoped_stop(run, event)
 
 
-def regression_stop(run, continuation, warning=None, names=None):
+def scoped_stop(run, event, warning=None):
+    """Hold the session for the standing contracts its writes reach, and only those. Called with the run's lock."""
+    if not declaration_files(run.project):
+        send('Stop', None, warning)
+        return
+    written = session_writes(run.project, event.get('transcript_path'), event['cwd'], event.get('touched_files') or ())
+    names = reached(run.project, list(load(run.project).values()), event.get('transcript_path'), event['cwd'],
+                    written=written)
+    if not names:
+        news = monitor_news(run)
+        notes = [line for line in (warning, '\n'.join(news) if news else None) if line]
+        send('Stop', None, '\n'.join(notes) or None)
+        return
+    regression_stop(run, event.get('stop_hook_active', False), warning=warning, names=names,
+                    digest=writes_digest(run.project, written))
+
+
+def regression_stop(run, continuation, warning=None, names=None, digest=''):
+    """Ask the session to check, then to repair, the contracts in `names`.
+
+    The same failures with no new write by the session hold it once: when it was last held for exactly these
+    failures and has written nothing since (`digest`), a repeat check or a new prompt lets it stop with one note.
+    Whatever it could do about them it was told; holding it again only repeats that. A new write holds it again."""
     every = standing_names(run.project)
     names = every if names is None else names & every
     if not names:
@@ -203,26 +209,38 @@ def regression_stop(run, continuation, warning=None, names=None):
     if state.get('disarmed'):
         run.regression_file.unlink()
         return
-    if not continuation:
-        state = {}
     results = state.pop('results', {})
-    failures = [f'{name} (.contracts/regressions/{name}.json)' for name, status in results.items()
-                if name in names and status == 'FAIL']
-    if names.issubset(results) and all(results[name] == 'PASS' for name in names):
+    if not continuation:
+        state = {key: state[key] for key in ('held', 'released') if key in state}
+        results = {}
+    failing = sorted(name for name, status in results.items() if name in names and status != 'PASS')
+    if names.issubset(results) and not failing:
         run.regression_file.unlink(missing_ok=True)
+        return
+    held = state.get('held') or {}
+    if held.get('digest') == digest and held.get('failing') and (not results or failing == held['failing']):
+        if state.get('released') != digest:
+            state['released'] = digest
+            run.save(state, run.regression_file)
+            send('Stop', None, '\n'.join(line for line in (warning, (
+                f'Still failing with no change since the session was held for them: {", ".join(held["failing"])}. '
+                'Not holding it again; the contract monitor reports them.')) if line))
         return
     attempts = state.get('attempts', 0)
     stalls = 0 if results else state.get('stalls', -1) + 1
     if attempts >= MAX_BLOCKS or stalls >= MAX_STALLS:
         send('Stop', None, 'Contract regression check did not settle. Inspect the last check output.')
         return
-    run.save({'attempts': attempts + 1, 'stalls': stalls}, run.regression_file)
+    state.update(attempts=attempts + 1, stalls=stalls)
+    if failing:
+        state['held'] = {'digest': digest, 'failing': failing}
+    run.save(state, run.regression_file)
     check = run.command('check', '--affected') if names == every else run.command('check', *sorted(names))
     instructions = ['Run the project contract checks:', check]
-    if failures:
+    if failing:
         instructions = [
             'Repair these failing contracts in the implementation:',
-            *failures,
+            *(f'{name} (.contracts/regressions/{name}.json)' for name in failing),
             'Keep the declared tests and run the project contract checks again:',
             check,
         ]

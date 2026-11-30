@@ -1,0 +1,25 @@
+{
+  "claim": "The same failing contracts with no new edit by the session hold it at most once: a repeat check or a new prompt lets it stop with one note, and a new edit holds it again",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_regressions.ContractRegressions.test_the_same_failures_with_no_new_edit_hold_the_session_once"
+  ],
+  "requires": [
+    "stop-outside-state-never-holds"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/drive-hook.py",
+    "plugins/drive-contract/scripts/scope.py",
+    "plugins/drive-contract/scripts/drive_session.py",
+    "tests/test_contract_regressions.py"
+  ],
+  "role": "behavioral",
+  "against": "23024620",
+  "qualified": {
+    "at": "2026-11-30T10:02:27.537326+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

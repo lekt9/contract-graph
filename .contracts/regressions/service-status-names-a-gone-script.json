@@ -1,0 +1,23 @@
+{
+  "claim": "service status names a job whose script is gone and says to run service install",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_monitor.ContractMonitor.test_service_status_says_when_a_job_runs_a_script_that_is_gone"
+  ],
+  "requires": [
+    "service-runs-from-a-kept-copy"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/service.py",
+    "tests/test_contract_monitor.py"
+  ],
+  "role": "behavioral",
+  "against": "0684225d",
+  "qualified": {
+    "at": "2026-11-30T10:50:10.112468+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

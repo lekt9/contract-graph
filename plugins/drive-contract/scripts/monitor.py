@@ -435,7 +435,17 @@ def run_event(project, topic, *, delivery=None, repair=False, file_changes=None)
         exit_code = int(any(status != 'PASS' for status in results.values()))
         receipt.update(state='completed', exit=exit_code, finished=datetime.now(timezone.utc).isoformat())
         write_state(path, receipt)
-        return exit_code
+    tell_the_person(project)
+    return exit_code
+
+
+def tell_the_person(project):
+    """Ping the person when the failing set of outside-state contracts changed (notify.py). Never fails the run."""
+    try:
+        import notify
+        notify.notify_changes(project, unresolved(project))
+    except Exception as error:  # a broken channel must not break the monitor
+        print(f'Notify skipped: {error}', file=sys.stderr, flush=True)
 
 
 def file_snapshot(project):
@@ -447,7 +457,7 @@ def file_snapshot(project):
         if contract.inputs:
             files, _ = input_files(project, contract.inputs, shared)
             shared.update(files)
-            files[regressions.definition_path(project, contract.name).relative_to(project).as_posix()] = (
+            files[regressions.source_path(project, contract).relative_to(project).as_posix()] = (
                 regressions.definition_digest(contract)
             )
             snapshot[contract.name] = files
@@ -516,7 +526,7 @@ def unresolved(project):
     project = Path(project)
     try:
         history = regressions.read_check_history(project)
-        current = {path.stem for path in regressions.definitions(project)}
+        current = regressions.standing_names(project)
     except (OSError, ValueError):
         return {}
     failing = {name: entry for name, entry in history.items()

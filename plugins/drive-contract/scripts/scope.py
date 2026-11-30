@@ -8,8 +8,13 @@ repair runs own those.
 What the session wrote is read from its transcript: the file-editing tools (Edit, Write, MultiEdit, NotebookEdit),
 apply_patch file headers (Codex), and shell redirections and tee targets; or, for agy, from the files its adapter saw
 the edit tools write. A file changed some other way by a shell command is not seen, so it holds nothing.
+
+A contract on outside state is the monitor's, whatever the session wrote: one subscribed to `contract.tick` never holds
+a session, and one with no inputs is not reached by writing its definition or its test. Declaring a watch on CI, or
+editing the script that reads CI, cannot make CI green.
 """
 
+import hashlib
 import json
 import os
 from pathlib import PurePosixPath
@@ -88,19 +93,48 @@ def _relative(project, paths):
             if path == root or path.startswith(root + os.sep)}
 
 
-def reached(project, contracts, transcript, cwd, touched=()):
-    """Names of the contracts the session's writes reach, with every contract that requires one of them.
+TICK = 'contract.tick'
 
-    `touched` adds paths a harness tracked itself (the agy adapter records each edit tool's file), for hosts whose
-    transcript this module can't read."""
+
+def on_outside_state(contract):
+    """A contract that watches outside state (CI, pull requests, a release) rather than files a session edits."""
+    return TICK in contract.on or not contract.inputs
+
+
+def session_writes(project, transcript, cwd, touched=()):
+    """Project-relative paths the session wrote: from its transcript, plus `touched`, the paths a harness tracked
+    itself (the agy adapter records each edit tool's file) for hosts whose transcript this module can't read."""
     written = written_paths(transcript, cwd) if transcript else set()
     written |= {_absolute(cwd, path) for path in touched or () if isinstance(path, str) and path.strip()}
-    written = _relative(project, written)
+    return _relative(project, written)
+
+
+def writes_digest(project, written):
+    """A fingerprint of the files the session wrote as they stand now: it changes when the session writes again."""
+    root = os.path.realpath(project)
+    parts = []
+    for path in sorted(written):
+        try:
+            stat = os.stat(os.path.join(root, path))
+            parts.append(f'{path}:{stat.st_mtime_ns}:{stat.st_size}')
+        except OSError:
+            parts.append(f'{path}:gone')
+    return hashlib.sha256('\n'.join(parts).encode()).hexdigest()
+
+
+def reached(project, contracts, transcript, cwd, touched=(), written=None):
+    """Names of the contracts the session's writes reach, with every contract that requires one of them; never a
+    contract on outside state."""
+    if written is None:
+        written = session_writes(project, transcript, cwd, touched)
     if not written:
         return set()
     names = set()
     for contract in contracts:
-        own = {f'.contracts/regressions/{contract.name}.json'}
+        if on_outside_state(contract):
+            continue
+        own = {f'.contracts/rules/{contract.rule}.json' if getattr(contract, 'rule', '')
+               else f'.contracts/regressions/{contract.name}.json'}
         own.update(PurePosixPath(os.path.normpath(word)).as_posix() for word in contract.test
                    if isinstance(word, str) and not word.startswith('-') and '/' in word)
         patterns = [glob_pattern(pattern) for pattern in contract.inputs]
@@ -110,7 +144,8 @@ def reached(project, contracts, transcript, cwd, touched=()):
     while grew:
         grew = False
         for contract in contracts:
-            if contract.name not in names and names.intersection(contract.prerequisites):
+            if (contract.name not in names and TICK not in contract.on
+                    and names.intersection(contract.prerequisites)):
                 names.add(contract.name)
                 grew = True
     return names

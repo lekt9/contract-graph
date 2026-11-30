@@ -1,4 +1,6 @@
 import json
+import plistlib
+import shutil
 import os
 from pathlib import Path
 import select
@@ -229,6 +231,128 @@ class ContractMonitor(unittest.TestCase):
         self.assertEqual(hook('SessionStart'), {})
         self.assertEqual(hook('Stop'), {})
 
+    def installed_copy(self, version='9.9.9'):
+        """The plugin as a plugin manager installs it: a versioned folder outside any git checkout."""
+        cache = Path(tempfile.mkdtemp(prefix='plugin-cache-'))
+        self.addCleanup(shutil.rmtree, cache, ignore_errors=True)
+        copy = cache / 'drive-contract' / version
+        shutil.copytree(CLI.parents[1], copy, ignore=shutil.ignore_patterns('__pycache__'))
+        manifest = copy / '.claude-plugin/plugin.json'
+        manifest.write_text(json.dumps({**json.loads(manifest.read_text()), 'version': version}))
+        runtime = Path(tempfile.mkdtemp(prefix='contract-runtime-'))
+        self.addCleanup(shutil.rmtree, runtime, ignore_errors=True)
+        self.env['CONTRACT_RUNTIME_HOME'] = str(runtime)
+        return cache, copy, runtime
+
+    def test_a_service_installed_from_a_plugin_copy_survives_the_copy_being_deleted(self):
+        self.declare('ok', test=[sys.executable, '-c', 'pass'], on=['contract.tick'])
+        cache, copy, runtime = self.installed_copy()
+        # What `service install` does before it writes the jobs.
+        kept = subprocess.run(
+            [sys.executable, '-c', 'import service; print(service.kept_script(copy=True))'],
+            cwd=copy / 'scripts', env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+        self.assertTrue(kept.startswith(str(runtime)), kept)
+        self.assertIn('9.9.9', kept)
+        plan = subprocess.run([sys.executable, str(copy / 'scripts/contract.py'), '--project', str(self.project),
+                               'service', 'install', '--dry-run'], env=self.env, capture_output=True, text=True)
+        self.assertIn(kept, plan.stdout)
+        self.assertNotIn(str(cache), plan.stdout)
+        # The plugin manager upgrades and deletes the copy the service was installed from: the job still runs.
+        shutil.rmtree(cache)
+        ran = subprocess.run([sys.executable, '-B', kept, '--project', str(self.project), 'check'],
+                             env=self.env, capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertIn('PASS ok', ran.stdout)
+
+    def test_a_service_installed_from_a_git_checkout_runs_the_checkout(self):
+        kept = subprocess.run([sys.executable, '-c', 'import service; print(service.kept_script())'],
+                              cwd=CLI.parent, env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(kept, str(CLI))
+
+    def test_service_status_says_when_a_job_runs_a_script_that_is_gone(self):
+        agents = Path(tempfile.mkdtemp(prefix='launch-agents-'))
+        self.addCleanup(shutil.rmtree, agents, ignore_errors=True)
+        self.env['CONTRACT_LAUNCH_AGENTS'] = str(agents)
+        listing = subprocess.run(
+            [sys.executable, '-c', 'import json, sys, service; from pathlib import Path; '
+             'print(json.dumps(service.labels(Path(sys.argv[1]))))', str(self.project)],
+            cwd=CLI.parent, env=self.env, capture_output=True, text=True, check=True)
+        label = json.loads(listing.stdout)['tick']
+        gone = '/nowhere/drive-contract/1.0.0/scripts/contract.py'
+        (agents / f'{label}.plist').write_bytes(plistlib.dumps({'Label': label, 'ProgramArguments': [
+            sys.executable, '-B', gone, '--project', str(self.project), 'tick', '--every', '600']}))
+        status = subprocess.run([*self.prefix, 'service', 'status'], env=self.env, capture_output=True, text=True)
+        self.assertIn(f'tick runs {gone}, which is gone', status.stdout)
+        self.assertIn('service install', status.stdout)
+
+    def test_session_start_reports_many_monitor_failures_in_one_short_line(self):
+        for index in range(12):
+            self.declare(f'outside-state-watch-{index:02d}', on=['contract.tick'],
+                         test=[sys.executable, '-c', 'raise SystemExit(1)'])
+        self.run_cli('tick', '--every', '600', expected=1)
+        done = subprocess.run(
+            [sys.executable, str(CLI.with_name('drive-hook.py')), '--codex'],
+            input=json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(self.project),
+                              'session_id': '1f2b6a3e-9c1d-4e5f-8a7b-6c5d4e3f2a1b', 'stop_hook_active': False}),
+            capture_output=True, text=True, check=True)
+        report = json.loads(done.stdout)['hookSpecificOutput']['additionalContext']
+        self.assertNotIn('\n', report)
+        # The summary is short however many fail; the detail command after it is as long as the install's path.
+        summary, _, detail = report.partition(' Detail: ')
+        self.assertLessEqual(len(summary), 250, report)
+        self.assertTrue(detail.endswith('service status'), report)
+        self.assertIn('12 standing contract', report)
+        self.assertIn('service status', report)
+
+    def notifier(self, *, fails=False):
+        """A notify command that appends each message (title, then body) to a file, as the person's channel would."""
+        inbox = self.project.parent / f'{self.project.name}-inbox'
+        self.addCleanup(lambda: inbox.unlink(missing_ok=True))
+        script = self.project.parent / f'{self.project.name}-notify'
+        self.addCleanup(lambda: script.unlink(missing_ok=True))
+        script.write_text(f'#!/bin/sh\n{{ echo "== $1"; cat; }} >> {inbox}\nexit {1 if fails else 0}\n')
+        script.chmod(0o755)
+        self.env['CONTRACT_NOTIFY_COMMAND'] = str(script)
+        return inbox
+
+    def messages(self, inbox):
+        return [part for part in inbox.read_text().split('== ') if part] if inbox.exists() else []
+
+    def test_the_person_is_notified_once_per_change_in_outside_state_failures(self):
+        state = self.project / 'ci-state'
+        state.write_text('red')
+        self.declare('ci-green', on=['contract.tick'],
+                     test=[sys.executable, '-c', 'import pathlib,sys; sys.exit(pathlib.Path("ci-state").read_text() != "green")'])
+        self.declare('reads-file', inputs=['source.txt'], on=['files.changed'], test=[sys.executable, '-c', 'raise SystemExit(1)'])
+        (self.project / 'source.txt').write_text('x')
+        inbox = self.notifier()
+        self.run_cli('tick', '--every', '600', expected=1)
+        first = self.messages(inbox)
+        self.assertEqual(len(first), 1, first)
+        self.assertIn('ci-green', first[0])
+        self.assertIn('FAIL', first[0])
+        # A failure on files a session edits is the session's to see, not a ping.
+        self.run_cli('event', 'files.changed', '--id', 'edit-1', expected=1)
+        self.assertNotIn('reads-file', ''.join(self.messages(inbox)))
+        # Nothing changed: no second message.
+        self.run_cli('event', 'contract.tick', '--id', 'tick-2', expected=1)
+        self.assertEqual(len(self.messages(inbox)), 1)
+        # CI went green: one message saying so.
+        state.write_text('green')
+        self.run_cli('event', 'contract.tick', '--id', 'tick-3')
+        latest = self.messages(inbox)
+        self.assertEqual(len(latest), 2, latest)
+        self.assertIn('ci-green', latest[1])
+        self.assertIn('passing', latest[1].lower())
+
+    def test_a_notification_that_fails_to_send_is_tried_again_next_tick(self):
+        self.declare('ci-green', on=['contract.tick'], test=[sys.executable, '-c', 'raise SystemExit(1)'])
+        inbox = self.notifier(fails=True)
+        self.run_cli('tick', '--every', '600', expected=1)
+        self.assertEqual(len(self.messages(inbox)), 1)
+        self.run_cli('event', 'contract.tick', '--id', 'tick-2', expected=1)
+        self.assertEqual(len(self.messages(inbox)), 2)
+
     def test_a_failure_that_passes_on_retry_is_a_flake_not_a_failure(self):
         counter = self.project / 'runs'
         self.declare('flaky', on=['contract.tick'], test=[sys.executable, '-c',
@@ -268,6 +392,30 @@ class ContractMonitor(unittest.TestCase):
         sys.path.insert(0, str(CLI.parent))
         from monitor import unresolved
         self.assertEqual({finding.get('systemic') for finding in unresolved(self.project).values()}, {'same failure'})
+
+    def test_watch_sees_a_rule_edit_and_checks_its_generated_contracts(self):
+        rules = self.project / '.contracts/rules'
+        rules.mkdir(parents=True)
+        (self.project / 'a.txt').write_text('x')
+        rule = rules / 'files.json'
+        rule.write_text(json.dumps({'cases': ['a'], 'claim': '{case} exists', 'test': ['test', '-f', '{case}.txt'],
+                                    'inputs': ['{case}.txt']}))
+        with subprocess.Popen([*self.prefix, 'watch', '--interval', '0.05'], env=self.env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            try:
+                self.assertTrue(select.select([process.stdout], [], [], 5)[0], 'watch did not start')
+                self.assertIn('Watching 1 contracts', process.stdout.readline())
+                rule.write_text(json.dumps({'cases': ['a'], 'claim': 'file {case} exists',
+                                            'test': ['test', '-f', '{case}.txt'], 'inputs': ['{case}.txt']}))
+                deadline = time.monotonic() + 5
+                while not [r for r in self.receipts() if r['state'] == 'completed'] and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                receipt = [r for r in self.receipts() if r['state'] == 'completed'][0]
+                self.assertEqual(receipt['changed_inputs'], {'files-a': ['.contracts/rules/files.json']})
+                self.assertEqual(receipt['results'], {'files-a': 'PASS'})
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
 
 
 if __name__ == '__main__':

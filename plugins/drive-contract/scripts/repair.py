@@ -120,7 +120,7 @@ class RepairWorkspace:
 
 def verifier_files(project, patterns, *, strict=False):
     definitions = {path.relative_to(project).as_posix(): file_digest(path)
-                   for path in regressions.definitions(project)}
+                   for path in regressions.declaration_files(project)}
     pinned, missing = input_files(project, patterns, definitions)
     if strict and missing:
         raise ValueError(f'Verifier inputs matched no files: {", ".join(missing)}')
