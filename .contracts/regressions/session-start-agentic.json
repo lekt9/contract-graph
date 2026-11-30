@@ -1,0 +1,25 @@
+{
+  "claim": "A real headless Claude Code session that starts beside 12 failing outside-state contracts hears them in one line whose summary is at most 250 characters",
+  "test": [
+    "python3",
+    "tests/agentic_session_start.py"
+  ],
+  "requires": [
+    "notify-on-outside-state-change"
+  ],
+  "uses_evidence_from": [
+    "session-start-one-line"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/drive-hook.py",
+    "tests/agentic_session_start.py"
+  ],
+  "role": "agentic",
+  "against": "3271e210",
+  "qualified": {
+    "at": "2026-11-30T10:28:10.842307+00:00",
+    "by": "control",
+    "control": "git show 8315100:plugins/drive-contract/scripts/drive-hook.py > plugins/drive-contract/scripts/drive-hook.py",
+    "exit": 1
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "claim": "Session start reports any number of failing monitor contracts in one line whose summary is at most 250 characters, ending with the command for detail",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_monitor.ContractMonitor.test_session_start_reports_many_monitor_failures_in_one_short_line"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/drive-hook.py",
+    "plugins/drive-contract/scripts/monitor.py",
+    "plugins/drive-contract/scripts/notify.py",
+    "tests/test_contract_monitor.py"
+  ],
+  "role": "behavioral",
+  "against": "3271e210",
+  "qualified": {
+    "at": "2026-11-30T10:18:52.979681+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

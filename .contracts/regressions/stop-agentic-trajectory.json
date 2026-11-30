@@ -1,0 +1,27 @@
+{
+  "claim": "A real headless Claude Code session with this plugin is not held at Stop after editing a watch on outside state, and is held at most twice for a failure it chooses to keep",
+  "test": [
+    "python3",
+    "tests/agentic_stop_hook.py"
+  ],
+  "requires": [
+    "stop-same-failure-holds-once",
+    "stop-settled-drive-scoped"
+  ],
+  "uses_evidence_from": [
+    "stop-same-failure-holds-once"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/drive-hook.py",
+    "plugins/drive-contract/scripts/scope.py",
+    "tests/agentic_stop_hook.py"
+  ],
+  "role": "agentic",
+  "against": "23024620",
+  "qualified": {
+    "at": "2026-11-30T10:08:06.131743+00:00",
+    "by": "control",
+    "control": "git show fe7e9b1:plugins/drive-contract/scripts/drive-hook.py > plugins/drive-contract/scripts/drive-hook.py && git show fe7e9b1:plugins/drive-contract/scripts/scope.py > plugins/drive-contract/scripts/scope.py",
+    "exit": 1
+  }
+}

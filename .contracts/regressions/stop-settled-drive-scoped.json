@@ -1,0 +1,25 @@
+{
+  "claim": "After a drive settles, the Stop hook holds the session only for the standing contracts its own writes reach, never for every contract in the project",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_regressions.ContractRegressions.test_a_settled_drive_holds_the_session_only_for_contracts_its_writes_reach"
+  ],
+  "requires": [
+    "stop-outside-state-never-holds"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/drive-hook.py",
+    "plugins/drive-contract/scripts/scope.py",
+    "plugins/drive-contract/scripts/drive_session.py",
+    "tests/test_contract_regressions.py"
+  ],
+  "role": "behavioral",
+  "against": "23024620",
+  "qualified": {
+    "at": "2026-11-30T10:02:19.969760+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

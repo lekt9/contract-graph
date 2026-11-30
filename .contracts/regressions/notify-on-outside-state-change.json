@@ -1,0 +1,26 @@
+{
+  "claim": "The person is notified once per change in the failing set of outside-state contracts (never for file-input ones), and a message that fails to send is tried again next tick",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_monitor.ContractMonitor.test_the_person_is_notified_once_per_change_in_outside_state_failures",
+    "tests.test_contract_monitor.ContractMonitor.test_a_notification_that_fails_to_send_is_tried_again_next_tick"
+  ],
+  "requires": [
+    "session-start-one-line"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/drive-hook.py",
+    "plugins/drive-contract/scripts/monitor.py",
+    "plugins/drive-contract/scripts/notify.py",
+    "tests/test_contract_monitor.py"
+  ],
+  "role": "behavioral",
+  "against": "3271e210",
+  "qualified": {
+    "at": "2026-11-30T10:18:54.938054+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}
