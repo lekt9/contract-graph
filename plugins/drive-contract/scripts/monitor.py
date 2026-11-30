@@ -435,7 +435,17 @@ def run_event(project, topic, *, delivery=None, repair=False, file_changes=None)
         exit_code = int(any(status != 'PASS' for status in results.values()))
         receipt.update(state='completed', exit=exit_code, finished=datetime.now(timezone.utc).isoformat())
         write_state(path, receipt)
-        return exit_code
+    tell_the_person(project)
+    return exit_code
+
+
+def tell_the_person(project):
+    """Ping the person when the failing set of outside-state contracts changed (notify.py). Never fails the run."""
+    try:
+        import notify
+        notify.notify_changes(project, unresolved(project))
+    except Exception as error:  # a broken channel must not break the monitor
+        print(f'Notify skipped: {error}', file=sys.stderr, flush=True)
 
 
 def file_snapshot(project):

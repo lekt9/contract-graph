@@ -229,6 +229,74 @@ class ContractMonitor(unittest.TestCase):
         self.assertEqual(hook('SessionStart'), {})
         self.assertEqual(hook('Stop'), {})
 
+    def test_session_start_reports_many_monitor_failures_in_one_short_line(self):
+        for index in range(12):
+            self.declare(f'outside-state-watch-{index:02d}', on=['contract.tick'],
+                         test=[sys.executable, '-c', 'raise SystemExit(1)'])
+        self.run_cli('tick', '--every', '600', expected=1)
+        done = subprocess.run(
+            [sys.executable, str(CLI.with_name('drive-hook.py')), '--codex'],
+            input=json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(self.project),
+                              'session_id': '1f2b6a3e-9c1d-4e5f-8a7b-6c5d4e3f2a1b', 'stop_hook_active': False}),
+            capture_output=True, text=True, check=True)
+        report = json.loads(done.stdout)['hookSpecificOutput']['additionalContext']
+        self.assertNotIn('\n', report)
+        # The summary is short however many fail; the detail command after it is as long as the install's path.
+        summary, _, detail = report.partition(' Detail: ')
+        self.assertLessEqual(len(summary), 250, report)
+        self.assertTrue(detail.endswith('service status'), report)
+        self.assertIn('12 standing contract', report)
+        self.assertIn('service status', report)
+
+    def notifier(self, *, fails=False):
+        """A notify command that appends each message (title, then body) to a file, as the person's channel would."""
+        inbox = self.project.parent / f'{self.project.name}-inbox'
+        self.addCleanup(lambda: inbox.unlink(missing_ok=True))
+        script = self.project.parent / f'{self.project.name}-notify'
+        self.addCleanup(lambda: script.unlink(missing_ok=True))
+        script.write_text(f'#!/bin/sh\n{{ echo "== $1"; cat; }} >> {inbox}\nexit {1 if fails else 0}\n')
+        script.chmod(0o755)
+        self.env['CONTRACT_NOTIFY_COMMAND'] = str(script)
+        return inbox
+
+    def messages(self, inbox):
+        return [part for part in inbox.read_text().split('== ') if part] if inbox.exists() else []
+
+    def test_the_person_is_notified_once_per_change_in_outside_state_failures(self):
+        state = self.project / 'ci-state'
+        state.write_text('red')
+        self.declare('ci-green', on=['contract.tick'],
+                     test=[sys.executable, '-c', 'import pathlib,sys; sys.exit(pathlib.Path("ci-state").read_text() != "green")'])
+        self.declare('reads-file', inputs=['source.txt'], on=['files.changed'], test=[sys.executable, '-c', 'raise SystemExit(1)'])
+        (self.project / 'source.txt').write_text('x')
+        inbox = self.notifier()
+        self.run_cli('tick', '--every', '600', expected=1)
+        first = self.messages(inbox)
+        self.assertEqual(len(first), 1, first)
+        self.assertIn('ci-green', first[0])
+        self.assertIn('FAIL', first[0])
+        # A failure on files a session edits is the session's to see, not a ping.
+        self.run_cli('event', 'files.changed', '--id', 'edit-1', expected=1)
+        self.assertNotIn('reads-file', ''.join(self.messages(inbox)))
+        # Nothing changed: no second message.
+        self.run_cli('event', 'contract.tick', '--id', 'tick-2', expected=1)
+        self.assertEqual(len(self.messages(inbox)), 1)
+        # CI went green: one message saying so.
+        state.write_text('green')
+        self.run_cli('event', 'contract.tick', '--id', 'tick-3')
+        latest = self.messages(inbox)
+        self.assertEqual(len(latest), 2, latest)
+        self.assertIn('ci-green', latest[1])
+        self.assertIn('passing', latest[1].lower())
+
+    def test_a_notification_that_fails_to_send_is_tried_again_next_tick(self):
+        self.declare('ci-green', on=['contract.tick'], test=[sys.executable, '-c', 'raise SystemExit(1)'])
+        inbox = self.notifier(fails=True)
+        self.run_cli('tick', '--every', '600', expected=1)
+        self.assertEqual(len(self.messages(inbox)), 1)
+        self.run_cli('event', 'contract.tick', '--id', 'tick-2', expected=1)
+        self.assertEqual(len(self.messages(inbox)), 2)
+
     def test_a_failure_that_passes_on_retry_is_a_flake_not_a_failure(self):
         counter = self.project / 'runs'
         self.declare('flaky', on=['contract.tick'], test=[sys.executable, '-c',

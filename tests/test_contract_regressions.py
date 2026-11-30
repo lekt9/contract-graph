@@ -47,10 +47,10 @@ class ContractRegressions(unittest.TestCase):
                                  '--test', f'./{self.test.name}')
         return re.search(r'declared: ([a-f0-9]{8})', output).group(1)
 
-    def define(self, name, test, requires=(), inputs=()):
+    def define(self, name, test, requires=(), inputs=(), **fields):
         path = self.project / '.contracts/regressions' / f'{name}.json'
         path.parent.mkdir(parents=True, exist_ok=True)
-        definition = {'claim': name, 'test': test, 'requires': list(requires)}
+        definition = {'claim': name, 'test': test, 'requires': list(requires), **fields}
         if inputs:
             definition['inputs'] = list(inputs)
         path.write_text(json.dumps(definition))
@@ -166,6 +166,53 @@ class ContractRegressions(unittest.TestCase):
         # Once its writes reach every contract, the session is asked for the whole affected check.
         self.edited('other/deep/x.txt')
         self.assertIn('check --affected', self.stop()['reason'])
+
+    def test_a_contract_on_outside_state_never_holds_the_session_that_declared_or_edited_it(self):
+        # A session that writes a watch on CI (its definition, or the verifier it reads) can't move CI by editing.
+        verifier = self.project / '.contracts/verify_ci.py'
+        verifier.parent.mkdir(parents=True, exist_ok=True)
+        verifier.write_text('raise SystemExit(1)\n')
+        self.define('ci-green', [sys.executable, '.contracts/verify_ci.py'], inputs=['.contracts/verify_ci.py'],
+                    on=['contract.tick'])
+        self.define('pr-merged', [sys.executable, '-c', 'raise SystemExit(1)'])
+        self.assertEqual(self.cli('check', session=False).returncode, 1)
+        self.edited('.contracts/regressions/ci-green.json', '.contracts/regressions/pr-merged.json',
+                    '.contracts/verify_ci.py')
+        told = self.stop()
+        self.assertNotIn('decision', told)
+        self.assertNotIn('decision', self.stop(continuation=True))
+
+    def test_a_settled_drive_holds_the_session_only_for_contracts_its_writes_reach(self):
+        self.define('elsewhere', [sys.executable, '-c', 'raise SystemExit(1)'], inputs=['other/*.txt'])
+        self.assertEqual(self.cli('check', 'elsewhere', session=False).returncode, 1)
+        cid = self.declare('result')
+        self.successful('arm', cid)
+        self.successful('iterate', cid)
+        self.successful('mark', cid, '--proof', 'PASS expected-result exit 0')
+        self.edited('result')
+        settled = self.stop()
+        if settled.get('decision') == 'block':
+            self.assertNotIn('elsewhere', settled['reason'])
+            self.assertNotIn('--affected', settled['reason'])
+
+    def test_the_same_failures_with_no_new_edit_hold_the_session_once(self):
+        self.define('reads-result', ['./contract-test'], inputs=['result'])
+        self.behavior.write_text('regression\n')
+        self.edited('result')
+        self.assertEqual(self.stop()['decision'], 'block')
+        self.assertEqual(self.cli('check', 'reads-result').returncode, 1)
+        self.assertIn('Repair these failing contracts', self.stop(continuation=True)['reason'])
+        # The agent changed nothing and checked again: the same failure is not a reason to hold it again.
+        self.assertEqual(self.cli('check', 'reads-result').returncode, 1)
+        released = self.stop(continuation=True)
+        self.assertNotIn('decision', released)
+        self.assertIn('reads-result', released.get('systemMessage', ''))
+        # Nor does the next prompt start the loop over while nothing has changed.
+        self.assertNotIn('decision', self.stop())
+        # A new edit to what it reads is new work: the session is held for it again.
+        self.behavior.write_text('regression again\n')
+        self.edited('result')
+        self.assertEqual(self.stop().get('decision'), 'block')
 
     def test_missing_registered_test_fails_until_contract_is_removed(self):
         cid = self.declare()
