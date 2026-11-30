@@ -1,0 +1,22 @@
+{
+  "claim": "A contract on outside state (on contract.tick, or with no inputs) never holds a session at Stop, even one that wrote its definition or verifier",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_regressions.ContractRegressions.test_a_contract_on_outside_state_never_holds_the_session_that_declared_or_edited_it"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/drive-hook.py",
+    "plugins/drive-contract/scripts/scope.py",
+    "plugins/drive-contract/scripts/drive_session.py",
+    "tests/test_contract_regressions.py"
+  ],
+  "role": "behavioral",
+  "against": "23024620",
+  "qualified": {
+    "at": "2026-11-30T10:02:17.595497+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}
