@@ -5,11 +5,13 @@ import hashlib
 import json
 import os
 import sys
+from pathlib import Path
 
 from drive_session import Run, SATISFIED, node, rows, wave_lines, next_step
 from regressions import definitions, load
 from scope import reached, session_writes, writes_digest
 
+PLUGIN_SCRIPTS = Path(__file__).resolve().parent
 MAX_BLOCKS = 40
 MAX_STALLS = 2
 CODEX = '--codex' in sys.argv[1:]
@@ -51,21 +53,19 @@ def monitor_news(run):
     seen.write_text(fingerprint)
     if not found:
         return ['The contract monitor now finds every standing contract passing.']
-    lines = [f'The contract monitor finds {len(found)} standing contract(s) failing in {run.project} '
-             '(not held on this session; fix only if your task touches them):']
-    systemic = sorted(name for name, finding in found.items() if finding.get('systemic'))
-    if systemic:
-        first = found[systemic[0]]
-        lines.append(f'- {len(systemic)} of them share one cause ({first["systemic"]}): {first.get("line", "")} '
-                     f'[{", ".join(systemic)}]' + (f' (receipt {first["receipt"]})' if first.get('receipt') else ''))
-    for name, finding in sorted(found.items()):
-        if name in systemic:
-            continue
-        lines.append(f'- {name}: {finding["status"]}' + (f' ({finding["class"]})' if finding.get('class') else '')
-                     + (f': {finding["line"]}' if finding.get('line') else '')
-                     + (f', verified patch waiting: {finding["patch"]}' if finding.get('patch') else '')
-                     + (f' (receipt {finding["receipt"]})' if finding.get('receipt') else ''))
-    return lines
+    return [one_line(run, found)]
+
+
+def one_line(run, found):
+    """The monitor's failures as one short line: how many, a few names, a shared cause, the command for detail."""
+    names = sorted(found)
+    shown = ', '.join(f'{name}: {found[name]["status"]}' for name in names[:2])
+    more = f' (+{len(names) - 2} more)' if len(names) > 2 else ''
+    systemic = [name for name in names if found[name].get('systemic')]
+    shared = f'; {len(systemic)} share one cause: {found[systemic[0]]["systemic"]}' if systemic else ''
+    return (f'Contract monitor: {len(names)} standing contract(s) failing, none held on this session: '
+            f'{shown}{more}{shared}. Detail: python3 {PLUGIN_SCRIPTS / "contract.py"} --project {run.project} '
+            'service status')
 
 
 def handle(event):
