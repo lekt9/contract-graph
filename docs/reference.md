@@ -24,6 +24,22 @@ Use one of `--repair-command 'python3 generate.py'`, `--recall-repair`, or `--re
 
 `graph [name ...]` lists prerequisites, evidence consumers, event registrations, and repair policies. The runner rejects missing dependencies and cycles. `remove <name>` removes a declaration when the requirement is retired. Update its dependents in the same change.
 
+## Rules
+
+When several contracts share one test template, write a rule instead of copying the definition. Save it as `.contracts/rules/<rule>.json` with the usual fields plus `cases`:
+
+```json
+{
+  "cases": ["private", "public", "source", "checks"],
+  "claim": "Staging release check: {case}",
+  "test": ["python3", "-I", ".contracts/verify_staging_release.py", "{case}"],
+  "inputs": [".contracts/verify_staging_release.py"],
+  "on": ["contract.tick"]
+}
+```
+
+Each case becomes a contract named `<rule>-<case>`, with `{case}` replaced in every string of the template (claim, test arguments, prerequisites, inputs). A generated name that a definition already uses is an error. To retire one case, remove it from `cases`; `remove` refuses a generated contract. Editing the rule file rechecks all of its cases.
+
 ## Fresh and affected checks
 
 Use plain `check` for a full verification, including in CI. `check <name>` runs that contract and its prerequisite closure. The first full check supplies the workspace baseline used by `check --affected`. Add `--plan` to inspect the decision without running tests or altering history.

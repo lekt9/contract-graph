@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from drive_session import Run, SATISFIED, node, rows, wave_lines, next_step
-from regressions import definitions, load
+from regressions import declaration_files, load, standing_names
 from scope import reached, session_writes, writes_digest
 
 PLUGIN_SCRIPTS = Path(__file__).resolve().parent
@@ -108,7 +108,7 @@ def handle(event):
         if name == 'PostToolUse' and not signal:
             run.save(state)
             return
-        registered = {path.stem for path in definitions(run.project)}
+        registered = standing_names(run.project)
         next_id, fingerprint, removed = next_step(root, events, registered)
         if removed:
             run.state_file.unlink()
@@ -152,7 +152,7 @@ def handle(event):
 
 def check_regressions(run, event, continuation=None):
     """A session that armed no drive is held only for the contracts its own writes reach (scope.reached)."""
-    if not definitions(run.project):
+    if not declaration_files(run.project):
         return
     with run.lock():
         scoped_stop(run, event)
@@ -160,7 +160,7 @@ def check_regressions(run, event, continuation=None):
 
 def scoped_stop(run, event, warning=None):
     """Hold the session for the standing contracts its writes reach, and only those. Called with the run's lock."""
-    if not definitions(run.project):
+    if not declaration_files(run.project):
         send('Stop', None, warning)
         return
     written = session_writes(run.project, event.get('transcript_path'), event['cwd'], event.get('touched_files') or ())
@@ -181,7 +181,7 @@ def regression_stop(run, continuation, warning=None, names=None, digest=''):
     The same failures with no new write by the session hold it once: when it was last held for exactly these
     failures and has written nothing since (`digest`), a repeat check or a new prompt lets it stop with one note.
     Whatever it could do about them it was told; holding it again only repeats that. A new write holds it again."""
-    every = {path.stem for path in definitions(run.project)}
+    every = standing_names(run.project)
     names = every if names is None else names & every
     if not names:
         send('Stop', None, warning)

@@ -11,7 +11,7 @@ import subprocess
 import sys
 from typing import Optional
 
-from regressions import Contract, WORKSPACE_HISTORY_KEY, definition_digest, definition_path
+from regressions import Contract, WORKSPACE_HISTORY_KEY, definition_digest, definition_path, source_path
 
 
 def digest(value):
@@ -150,7 +150,7 @@ def make_plan(project, contracts, history, *, affected, compare_runner=True):
             fallback = 'no prior full-workspace snapshot'
         else:
             attributed = {name for files in inputs.values() for name in files}
-            attributed.update(definition_path(project, contract.name).relative_to(project).as_posix()
+            attributed.update(source_path(project, contract).relative_to(project).as_posix()
                               for contract in contracts)
             known_deletions = set(previous.get('covered', ())) - checkout.keys()
             unknown = [path for path in changes(baseline, checkout)
@@ -224,7 +224,7 @@ def make_plan(project, contracts, history, *, affected, compare_runner=True):
     snapshot = {
         'files': checkout,
         'covered': sorted({name for files in inputs.values() for name in files} |
-                          {definition_path(project, contract.name).relative_to(project).as_posix()
+                          {source_path(project, contract).relative_to(project).as_posix()
                            for contract in contracts}),
     }
     return Plan(tuple(entries.values()), snapshot,

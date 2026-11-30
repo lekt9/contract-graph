@@ -337,6 +337,30 @@ class ContractMonitor(unittest.TestCase):
         from monitor import unresolved
         self.assertEqual({finding.get('systemic') for finding in unresolved(self.project).values()}, {'same failure'})
 
+    def test_watch_sees_a_rule_edit_and_checks_its_generated_contracts(self):
+        rules = self.project / '.contracts/rules'
+        rules.mkdir(parents=True)
+        (self.project / 'a.txt').write_text('x')
+        rule = rules / 'files.json'
+        rule.write_text(json.dumps({'cases': ['a'], 'claim': '{case} exists', 'test': ['test', '-f', '{case}.txt'],
+                                    'inputs': ['{case}.txt']}))
+        with subprocess.Popen([*self.prefix, 'watch', '--interval', '0.05'], env=self.env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            try:
+                self.assertTrue(select.select([process.stdout], [], [], 5)[0], 'watch did not start')
+                self.assertIn('Watching 1 contracts', process.stdout.readline())
+                rule.write_text(json.dumps({'cases': ['a'], 'claim': 'file {case} exists',
+                                            'test': ['test', '-f', '{case}.txt'], 'inputs': ['{case}.txt']}))
+                deadline = time.monotonic() + 5
+                while not [r for r in self.receipts() if r['state'] == 'completed'] and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                receipt = [r for r in self.receipts() if r['state'] == 'completed'][0]
+                self.assertEqual(receipt['changed_inputs'], {'files-a': ['.contracts/rules/files.json']})
+                self.assertEqual(receipt['results'], {'files-a': 'PASS'})
+            finally:
+                process.terminate()
+                process.wait(timeout=5)
+
 
 if __name__ == '__main__':
     unittest.main()

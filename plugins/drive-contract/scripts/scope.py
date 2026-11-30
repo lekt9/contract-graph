@@ -133,7 +133,8 @@ def reached(project, contracts, transcript, cwd, touched=(), written=None):
     for contract in contracts:
         if on_outside_state(contract):
             continue
-        own = {f'.contracts/regressions/{contract.name}.json'}
+        own = {f'.contracts/rules/{contract.rule}.json' if getattr(contract, 'rule', '')
+               else f'.contracts/regressions/{contract.name}.json'}
         own.update(PurePosixPath(os.path.normpath(word)).as_posix() for word in contract.test
                    if isinstance(word, str) and not word.startswith('-') and '/' in word)
         patterns = [glob_pattern(pattern) for pattern in contract.inputs]

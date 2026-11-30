@@ -306,6 +306,51 @@ class ContractRegressions(unittest.TestCase):
         self.assertIn('quote at least one whole line', paraphrase.stderr)
         self.successful('mark', cid, '--proof', 'Run log: PASS expected-result exit 0')
 
+    def rule(self, name, **template):
+        path = self.project / '.contracts/rules' / f'{name}.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(template))
+        return path
+
+    def test_a_rule_expands_to_one_contract_per_case(self):
+        (self.project / 'expired').write_text('ok\n')
+        (self.project / 'revoked').write_text('broken\n')
+        self.define('session-validation', ['./contract-test'])
+        self.rule('session-redirect', cases=['revoked', 'expired'],
+                  claim='A {case} session redirects to sign-in',
+                  test=['sh', '-c', 'grep -qx ok {case}'], requires=['session-validation'], inputs=['{case}'])
+        graph = self.successful('graph', session=False).splitlines()
+        self.assertIn('session-redirect-expired <- session-validation [gate: unproven]', graph)
+        self.assertIn('session-redirect-revoked <- session-validation [gate: unproven]', graph)
+        red = self.cli('check', session=False)
+        self.assertEqual(red.returncode, 1, red.stdout + red.stderr)
+        self.assertIn('PASS session-redirect-expired A expired session redirects to sign-in', red.stdout)
+        self.assertIn('FAIL session-redirect-revoked', red.stdout)
+        removed = self.cli('remove', 'session-redirect-revoked', session=False)
+        self.assertEqual(removed.returncode, 2)
+        self.assertIn('Remove its case from that rule', removed.stderr)
+
+    def test_a_rule_case_cannot_reuse_a_defined_name_and_cases_must_be_names(self):
+        self.define('flow-a', ['./contract-test'])
+        self.rule('flow', cases=['a'], claim='{case}', test=['true'])
+        clash = self.cli('check', session=False)
+        self.assertEqual(clash.returncode, 2)
+        self.assertIn('flow-a from flow.json is already defined in .contracts/regressions/flow-a.json', clash.stderr)
+        self.rule('flow', cases=['Bad Name'], claim='{case}', test=['true'])
+        self.assertIn('cases must be a nonempty list', self.cli('graph', session=False).stderr)
+
+    def test_writing_a_rule_input_or_the_rule_holds_the_session_for_its_cases(self):
+        (self.project / 'expired').write_text('ok\n')
+        self.rule('session-redirect', cases=['expired', 'revoked'], claim='A {case} session redirects',
+                  test=['sh', '-c', 'grep -qx ok {case}'], inputs=['{case}'])
+        self.edited('expired')
+        held = self.stop()
+        self.assertIn('check session-redirect-expired', held['reason'])
+        self.assertNotIn('revoked', held['reason'])
+        self.session = str(uuid4())
+        self.edited('.contracts/rules/session-redirect.json')
+        self.assertIn('check --affected', self.stop()['reason'])
+
 
 if __name__ == '__main__':
     unittest.main()
