@@ -4,8 +4,8 @@
 import hashlib
 import json
 import os
-import sys
 from pathlib import Path
+import sys
 
 from drive_session import Run, SATISFIED, node, rows, wave_lines, next_step
 from regressions import declaration_files, load, standing_names
@@ -75,6 +75,8 @@ def handle(event):
         news = monitor_news(Run(project, event['session_id'], codex=CODEX))
         if news:
             send(name, '\n'.join(news))
+    if name == 'UserPromptSubmit':
+        prompt_context(event)
         return
     if name not in {'PostToolUse', 'Stop'}:
         return
@@ -112,7 +114,7 @@ def handle(event):
         next_id, fingerprint, removed = next_step(root, events, registered)
         if removed:
             run.state_file.unlink()
-            warning = f'Contract drive {root} disarmed after removal of {", ".join(removed)}.'
+            warning = f'Contract drive {root} disarmed after removal or supersession of {", ".join(removed)}.'
             if name == 'Stop':
                 scoped_stop(run, event, warning=warning)
             else:
@@ -148,6 +150,28 @@ def handle(event):
             run.command('disarm'),
         ]
         send(name, '\n'.join(instructions))
+
+
+def prompt_context(event):
+    prompt = event.get('prompt', '').strip()
+    if not prompt:
+        return
+    from embed_memory_index import memory_index_key
+    if not memory_index_key():
+        return
+    from semantic_intake import DEFAULT_MODEL, default_adapter, match
+    project = Path(event['cwd']).resolve()
+    matches = match(project, prompt[:8000], None, DEFAULT_MODEL, default_adapter(), 3, timeout=3)
+    candidates = [item['name'] for item in matches if item['similarity'] >= 0.50]
+    if candidates:
+        from regressions import source_path
+        contracts = load(project)
+        paths = ', '.join(dict.fromkeys(
+            str(source_path(project, contracts[name]).relative_to(project)) if name in contracts
+            else f'.contracts/regressions/{name}.json' for name in candidates))
+        send('UserPromptSubmit', f'Standing contracts that may apply to this prompt: {paths}\n'
+             'Read these guarantees before editing. The Stop hook asks for checks only of contracts whose files you '
+             'write, never of one on outside state.')
 
 
 def check_regressions(run, event, continuation=None):

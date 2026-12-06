@@ -1,0 +1,23 @@
+{
+  "claim": "The Memory Index address comes from MEMORY_INDEX_URL, else a private ~/.config/contract-graph/memory-index-url, else 127.0.0.1:8082, so a hook that inherits no environment still reaches the index",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_semantic_intake.SemanticIntake.test_the_memory_index_address_comes_from_a_private_config_file_unless_set",
+    "tests.test_semantic_intake.SemanticIntake.test_prompt_hook_uses_private_key_file_without_environment"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/drive-hook.py",
+    "plugins/drive-contract/scripts/embed_memory_index.py",
+    "plugins/drive-contract/scripts/semantic_intake.py",
+    "tests/test_semantic_intake.py"
+  ],
+  "role": "behavioral",
+  "against": "b9d7fc36",
+  "qualified": {
+    "at": "2026-11-30T11:01:00.886423+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

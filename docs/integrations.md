@@ -11,7 +11,7 @@ codex plugin marketplace add /absolute/path/to/contract-graph
 codex plugin add drive-contract@contract-archive
 ```
 
-Start a fresh Codex session. Use `/hooks` to review the plugin's PostToolUse and Stop hooks. Invoke `$drive-contract:contract-drive` to declare and drive an outcome. Invoke `$drive-contract:contract-graph` to open the live viewer. Invoke `$drive-contract:run-workflow` to run or resume a project workflow with its own command, durable receipts, and standing contract gates.
+Start a fresh Codex session. Use `/hooks` to review the plugin's SessionStart, UserPromptSubmit, PostToolUse and Stop hooks. Invoke `$drive-contract:contract-drive` to declare and drive an outcome. Invoke `$drive-contract:contract-graph` to open the live viewer. Invoke `$drive-contract:run-workflow` to run or resume a project workflow with its own command, durable receipts, and standing contract gates.
 
 The native terminal footer shows the current thread's progress, failures, blockers and immediate dependencies. Register the provider on the machine that runs the Codex app server.
 
@@ -28,6 +28,8 @@ tui_extensions_statusline = true
 [tui]
 status_line_provider = { server = "drive-contract-status", tool = "contract_status" }
 ```
+
+The prompt hook finds contracts that may apply; the Stop hook asks for the checks of contracts the session armed or wrote. The prompt hook looks up standing contracts in the current project when the client inherits `MEMORY_INDEX_API_KEY` or the local daemon key is available in the user-owned `~/.config/contract-graph/memory-index-api-key` file with mode 0600. It sends up to 8,000 characters of the prompt to the loopback Memory Index daemon (`MEMORY_INDEX_URL`, default `http://127.0.0.1:8082`; a tunnelled daemon such as the deck's answers on its forwarded port), caches embeddings in the project, and adds up to three suggestions to the session context. Suggestions use a cosine cutoff of 0.50 as a heuristic. The hook skips lookup when there is no key, and a lookup failure leaves the session and normal check gate available.
 
 ## Claude Code
 

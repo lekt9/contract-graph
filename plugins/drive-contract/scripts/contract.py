@@ -109,7 +109,12 @@ def project_command(project, args, session):
         with regressions.mutation_lock(project):
             regressions.remove(project, args.name)
         return 0
-    contracts = regressions.load(project)
+    registry = regressions.load_registry(project)
+    replaced_by = regressions.replacements(registry)
+    contracts = regressions.active_contracts(registry, replaced_by)
+    for name in args.names:
+        if name in replaced_by:
+            raise ValueError(f'{name} was superseded by {replaced_by[name]}')
     all_contracts = regressions.order(contracts)
     selected = regressions.order(contracts, args.names) if args.names else all_contracts
     if args.verb == 'graph':
@@ -119,10 +124,12 @@ def project_command(project, args, session):
             events = ', '.join(contract.on)
             policy = 'command' if isinstance(contract.repair, tuple) else contract.repair
             gate = dict(contract.qualified).get('by') if contract.qualified else 'unproven'
+            supersedes = ', '.join(contract.supersedes)
             print(f'{contract.name} <- {dependencies}'
                   + (f' [evidence: {evidence}]' if evidence else '')
                   + (f' [events: {events}]' if events else '')
                   + (f' [repair: {policy}]' if policy else '')
+                  + (f' [supersedes: {supersedes}]' if supersedes else '')
                   + f' [gate: {gate}]')
         return 0
     from check_plan import make_plan, print_plan
@@ -188,6 +195,9 @@ def main():
                         help='reuse a verified patch for the exact same failing snapshot')
     policy.add_argument('--review-only', action='store_const', const='review', dest='repair_policy',
                         help='request user review when this check fails')
+    declare.add_argument('--scope', default='', help='stable scope for the guarantee')
+    declare.add_argument('--source', action='append', default=[], help='prompt or issue reference')
+    declare.add_argument('--supersedes', action='append', default=[], help='standing contract this explicitly replaces')
     witness = declare.add_mutually_exclusive_group(required=True)
     witness.add_argument('--action', help='sequence or contract:<session-id> composition')
     witness.add_argument('--test', nargs=argparse.REMAINDER,
@@ -226,6 +236,13 @@ def main():
     check.add_argument('names', nargs='*')
     commands.add_parser('graph').add_argument('names', nargs='*')
     commands.add_parser('remove').add_argument('name')
+    match = commands.add_parser('match', help='rank related active contracts for review')
+    match.add_argument('claim')
+    match.add_argument('--scope', help='only search this exact scope')
+    match.add_argument('--model', help='embedding model and revision used for caching')
+    match.add_argument('--limit', type=int, default=5)
+    match.add_argument('--embed', nargs=argparse.REMAINDER,
+                       help='adapter argv, last; reads a JSON string array and returns vectors')
     view = commands.add_parser('view', help='open workflow runs, the contract graph and the task list')
     view.add_argument('--open', action='store_true', help='open the viewer in your browser')
     view.add_argument('--tab', choices=('runs', 'map', 'list'), default='map', help='view to open first')
@@ -288,6 +305,15 @@ def main():
         if args.verb == 'view':
             from viewer import serve
             return serve(args.project.resolve(strict=True), session=session, open_browser=args.open, tab=args.tab)
+        if args.verb == 'match':
+            from semantic_intake import DEFAULT_MODEL, default_adapter, match
+            if args.embed is not None and not args.model:
+                raise ValueError('Use --model <model-and-revision> with a custom --embed command')
+            adapter = args.embed if args.embed is not None else default_adapter()
+            model = args.model or DEFAULT_MODEL
+            results = match(args.project.resolve(strict=True), args.claim, args.scope, model, adapter, args.limit)
+            print(json.dumps(results, indent=2))
+            return 0
         if args.verb in {'check', 'graph', 'remove'}:
             return project_command(args.project.resolve(strict=True), args, session)
         if not session:
@@ -378,7 +404,8 @@ def archive_command(run, args):
             definition = {
                 'claim': args.claim, 'test': args.test, 'requires': args.requires,
                 'uses_evidence_from': args.uses_evidence_from, 'inputs': args.input,
-                'cache': args.cache, 'on': args.on, 'repair': repair,
+                'cache': args.cache, 'on': args.on, 'repair': repair, 'scope': args.scope,
+                'sources': args.source, 'supersedes': args.supersedes,
                 **({'role': args.role} if args.role else {}),
                 **({'against': args.against or args.parent} if (args.against or args.parent) else {}),
             }
@@ -397,7 +424,8 @@ def archive_command(run, args):
                 raise ValueError('Use --name and --test to declare a unit or behavioral regression')
             if (args.name or args.requires or args.uses_evidence_from or args.input or args.cache or args.on
                     or args.verifier_inputs is not None or repair is not None or args.role or args.against
-                    or args.control or args.unqualified is not None):
+                    or args.control or args.unqualified is not None
+                    or args.scope or args.source or args.supersedes):
                 raise ValueError('Standing test declaration flags require --test')
             if action != 'sequence' and (args.kind or args.surface or args.enforce_witnesses):
                 raise ValueError('--kind, --surface, and --enforce-witnesses require --action sequence')
@@ -583,8 +611,8 @@ def skills_command(project, args, session):
 
 def validate_registered_witness(run, cid):
     name = regressions.witness_name(node(cid)['action'])
-    if name:
-        regressions.read_contract(run.project, regressions.definition_path(run.project, name))
+    if name and name not in regressions.load(run.project):
+        raise ValueError(f'{name} is no longer an active standing contract')
     return name
 
 

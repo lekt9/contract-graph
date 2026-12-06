@@ -1,0 +1,12 @@
+{
+  "claim": "Contract references wait for satisfied evidence and a satisfied inhibitor blocks a conflicting mark",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_regressions.ContractRegressions.test_reference_waits_for_source_and_satisfied_inhibitor_blocks_mark"
+  ],
+  "sources": [
+    "Teslo acceptance 86b300a9"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "claim": "A sequence advances after its held and failed children pass and closes only when they are satisfied",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_contract_regressions.ContractRegressions.test_sequence_closes_only_after_held_and_failed_children_pass"
+  ],
+  "sources": [
+    "Teslo acceptance 86b300a9"
+  ]
+}

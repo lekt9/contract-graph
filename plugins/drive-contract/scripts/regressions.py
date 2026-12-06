@@ -39,6 +39,9 @@ class Contract:
     role: str = ''
     against: str = ''
     qualified: Optional[tuple] = None
+    scope: str = ''
+    sources: tuple = ()
+    supersedes: tuple = ()
     rule: str = ''
 
     @property
@@ -47,7 +50,8 @@ class Contract:
 
     def definition(self):
         data = {'claim': self.claim, 'test': self.test}
-        for key in ('requires', 'uses_evidence_from', 'inputs', 'cache', 'on', 'role', 'against'):
+        for key in ('requires', 'uses_evidence_from', 'inputs', 'cache', 'on', 'role', 'against', 'scope', 'sources',
+                    'supersedes'):
             if value := getattr(self, key):
                 data[key] = value
         if self.verifier_inputs is not None:
@@ -93,7 +97,7 @@ def command_argv(value):
 
 def parse_contract(name, data):
     fields = {'claim', 'test', 'requires', 'uses_evidence_from', 'inputs', 'cache', 'on',
-              'verifier_inputs', 'repair', 'role', 'against', 'qualified'}
+              'verifier_inputs', 'repair', 'role', 'against', 'qualified', 'scope', 'sources', 'supersedes'}
     if not isinstance(data, dict) or set(data) - fields:
         raise ValueError(f'{name} contains an invalid contract definition')
     claim = data.get('claim')
@@ -103,7 +107,7 @@ def parse_contract(name, data):
     if not command_argv(test):
         raise ValueError(f'{name} must supply a test command as a nonempty argv array')
     values = {}
-    for key in ('requires', 'uses_evidence_from', 'inputs', 'on', 'verifier_inputs'):
+    for key in ('requires', 'uses_evidence_from', 'inputs', 'on', 'verifier_inputs', 'sources', 'supersedes'):
         if key == 'verifier_inputs' and key not in data:
             continue
         items = data.get(key, [])
@@ -138,8 +142,15 @@ def parse_contract(name, data):
                 or not all(isinstance(value, (str, int)) for value in qualified.values())):
             raise ValueError(f'{name} qualified must record how the test was seen to fail')
         qualified = tuple(sorted(qualified.items()))
+    scope = data.get('scope', '')
+    if not isinstance(scope, str) or scope != scope.strip():
+        raise ValueError(f'{name} scope must be a trimmed string')
+    if any(not source.strip() for source in values['sources']):
+        raise ValueError(f'{name} sources must contain nonempty references')
+    if any(not NAME_PATTERN.fullmatch(target) for target in values['supersedes']):
+        raise ValueError(f'{name} supersedes must contain contract names')
     return Contract(name, claim, tuple(test), cache=cache, repair=repair, role=role, against=against.strip(),
-                    qualified=qualified, **values)
+                    qualified=qualified, scope=scope, **values)
 
 
 def order(contracts, targets=()):
@@ -204,7 +215,8 @@ def expand_rule(project, path):
     return expanded
 
 
-def load(project):
+def load_registry(project):
+    """Every declared contract, superseded ones included: definitions, then each rule's cases."""
     contracts = {path.stem: read_contract(project, path) for path in definitions(project)}
     for path in rule_files(project):
         for contract in expand_rule(project, path):
@@ -232,6 +244,42 @@ def standing_names(project):
         return set(load(project))
     except (OSError, ValueError):
         return {path.stem for path in definitions(project)}
+
+
+def replacements(contracts):
+    replaced_by = {}
+    for contract in contracts.values():
+        for target in contract.supersedes:
+            if target not in contracts:
+                raise ValueError(f'{contract.name} supersedes unknown contract {target}')
+            if contracts[target].scope != contract.scope:
+                raise ValueError(f'{contract.name} and {target} must have the same scope to supersede')
+            if target in replaced_by:
+                raise ValueError(f'{target} has multiple replacements: {replaced_by[target]}, {contract.name}')
+            replaced_by[target] = contract.name
+
+    for name in replaced_by:
+        visited = set()
+        while name in replaced_by:
+            if name in visited:
+                raise ValueError(f'Contract supersession cycle at {name}')
+            visited.add(name)
+            name = replaced_by[name]
+    return replaced_by
+
+
+def active_contracts(contracts, replaced_by):
+    active = {name: contract for name, contract in contracts.items() if name not in replaced_by}
+    for contract in active.values():
+        for dependency in contract.prerequisites:
+            if dependency in replaced_by:
+                raise ValueError(f'{contract.name} requires superseded contract {dependency}. Update the dependency.')
+    return active
+
+
+def load(project):
+    contracts = load_registry(project)
+    return active_contracts(contracts, replacements(contracts))
 
 
 def archive_action(name, argv):
@@ -270,25 +318,29 @@ def register(project, contract):
 
 
 def validate_declaration(project, name, data):
-    contracts = load(project)
+    contracts = load_registry(project)
     definition_path(project, name)
     if name in contracts:
         raise ValueError(f'Contract already exists: {name}')
     if not data['test']:
         raise ValueError('Supply a claim and a real unit or behavioral test command after --test')
     contract = contracts[name] = parse_contract(name, data)
-    order(contracts)
+    order(active_contracts(contracts, replacements(contracts)))
     return contract
 
 
 def remove(project, name):
-    contracts = load(project)
+    contracts = load_registry(project)
     if name not in contracts:
         raise ValueError(f'Unknown contract {name}')
     if contracts[name].rule:
         raise ValueError(f'{name} is generated by .contracts/rules/{contracts[name].rule}.json. '
                          'Remove its case from that rule.')
-    dependents = [contract.name for contract in contracts.values() if name in contract.prerequisites]
+    replaced_by = replacements(contracts)
+    if name in replaced_by or contracts[name].supersedes:
+        raise ValueError(f'{name} is part of a supersession chain. Review the registry before editing it.')
+    active = active_contracts(contracts, replaced_by)
+    dependents = [contract.name for contract in active.values() if name in contract.prerequisites]
     if dependents:
         raise ValueError(f'{name} is required by {", ".join(dependents)}. Update those declarations first.')
     path = definition_path(project, name)
@@ -313,6 +365,8 @@ def definition_digest(contract):
         definition.append({'verifier_inputs': contract.verifier_inputs})
     if contract.repair is not None:
         definition.append({'repair': contract.repair})
+    if contract.scope or contract.supersedes:
+        definition.append({'scope': contract.scope, 'supersedes': contract.supersedes})
     return hashlib.sha256(json.dumps(definition).encode()).hexdigest()
 
 

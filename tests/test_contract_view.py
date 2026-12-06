@@ -112,6 +112,14 @@ class ContractView(unittest.TestCase):
                 standing = json.loads(self.fetch(url + 'graph?session=standing'))
                 self.assertEqual({node['id']: node['status'] for node in standing['nodes']},
                                  {'test:result': 'pass', 'test:flow': 'pass'})
+                run('declare', 'The updated flow uses the result', '--name', 'updated-flow',
+                    '--requires', 'result', '--supersedes', 'flow', '--unqualified', 'viewer fixture', '--test', *test)
+                revised = json.loads(self.fetch(url + 'graph?session=standing'))
+                statuses = {node['id']: node['status'] for node in revised['nodes']}
+                self.assertEqual(statuses['test:flow'], 'superseded')
+                self.assertEqual(statuses['test:updated-flow'], 'unchecked')
+                links = {(edge['source'], edge['target'], edge['kind']) for edge in revised['edges']}
+                self.assertIn(('test:updated-flow', 'test:flow', 'supersedes'), links)
                 with self.assertRaises(HTTPError) as wrong_session:
                     self.fetch(url + f'graph?session={uuid4()}')
                 self.assertEqual(wrong_session.exception.code, 400)
