@@ -1,30 +1,30 @@
 # Contract Graph
 
-Turn a guarantee into a check, connect it to the guarantees that depend on it, and recheck that part of the graph when something changes. The runner can wake Codex when a check fails and produce a verified patch.
+**Stop coding agents from saying "done" when they broke something else.**
 
-A contract is a JSON declaration next to a real test. An event is a reason to run it. The test result is the evidence.
+Contract Graph turns your project's promises ("guest checkout works", "the API schema stays backward compatible", "CI is green") into small JSON files wired to real tests. It tracks which promises depend on which, runs only the checks affected by an edit or event, and can wake Codex or Claude Code in an isolated Git worktree to fix failures without letting the agent weaken your tests.
+
+## The problems it solves
+
+- **AI agents fix one thing and silently break three others.** Standing contracts live in `.contracts/regressions/`. Before an agent edits code, hooks surface the contracts relevant to your prompt. Before the agent stops, the Stop hook checks the contracts covering the files it touched.
+- **Agents say "looks good" without running the real check.** Every contract points to an actual test command (`pytest`, `unittest`, `vitest`, `cargo test`, `bash`, Playwright, or any script with an exit code). The test decides pass or fail, never the model.
+- **Full test suites are too slow to run on every edit.** Contracts declare their `inputs` and dependencies (`requires`, `uses_evidence_from`). When a schema check passes, Contract Graph runs the clients that depend on it. When the schema fails, it blocks downstream checks so you fix the root cause first instead of digging through 40 cascaded failures.
+- **Things break while your editor is closed.** A lightweight background monitor (`watch`, `event`, `tick`, or macOS `service install`) rechecks affected contracts on file changes, webhooks, and timers.
+- **Automatic fixes stay out of your working tree and away from your tests.** With `--repair`, the runner copies your workspace into a detached Git worktree, pins your test and fixture files (`verifier_inputs`), lets an agent propose a fix, and rechecks the patch in a second clean worktree. If the agent edits a pinned test to force a pass, the patch is rejected.
+
+## How it works
 
 ```mermaid
 flowchart LR
-    E[File change or named event] --> A[Schema contract]
-    A -->|Pass| B[Client contract]
-    A -->|Fail| C[Repair in an isolated worktree]
-    C --> D[Fresh checks with pinned verifiers]
-    D -->|Pass| P[Patch for review]
+    E["File edit, webhook, or timer"] --> A["Check upstream contract (e.g. API schema)"]
+    A -->|Pass| B["Check dependents (e.g. client SDKs)"]
+    A -->|Fail| C["Block dependents and open isolated worktree"]
+    C --> D["Run script, recall fix, or wake Codex / Claude"]
+    D --> V["Re-run pinned tests in fresh worktree"]
+    V -->|Pass| P["Verified patch ready for review"]
 ```
 
-## Quick start
-
-Use Python 3.9 or later and Bash on a Unix-like system. Git enables affected-check caching. Automatic repair requires Git and the Codex CLI.
-
-```sh
-git clone git@github.com:lekt9/contract-graph.git
-cd contract-graph
-make check
-python3 plugins/drive-contract/scripts/contract.py graph
-```
-
-In a project, put one JSON file per standing contract in `.contracts/regressions/`. For example, a file named `schema-compatible.json` can contain this declaration.
+A contract is one JSON file in `.contracts/regressions/`. Keep your existing test framework; wrap the check in a small declaration like `.contracts/regressions/schema-compatible.json`:
 
 ```json
 {
@@ -36,41 +36,104 @@ In a project, put one JSON file per standing contract in `.contracts/regressions
 }
 ```
 
-Invoke the runner with `--project /path/to/project` before the command when working from another checkout.
+- `claim`: The promise in plain English.
+- `test`: The exact command that proves it.
+- `inputs`: Files or globs whose edits should recheck this contract (and enable affected-only caching).
+- `verifier_inputs`: Test files, fixtures, and configs locked during `--repair` so an agent cannot cheat by altering the test.
+- `on`: Optional event topics (webhooks, build hooks, or `contract.tick` timers) that trigger this check.
 
-Contract Graph verifies itself with `make check`. Its standing contracts include session completion, evidence references and conflicts, cache invalidation, and event-driven repair.
+Have 10 checks that share one test template? Put a single rule in `.contracts/rules/<rule>.json` with a `cases` list instead of duplicating JSON files.
+
+## Real-world use cases
+
+### 1. Keep AI coding sessions honest
+
+Install the plugin in **Codex**, **Claude Code**, or **Antigravity (`agy`)**. When you ask the agent to change checkout code, the prompt hook finds matching standing contracts before it edits. When the agent tries to finish, the Stop hook checks only the contracts it armed or whose declared files it modified. If a touched contract fails, the session stays open until it passes.
+
+### 2. Catch API or SDK drift as soon as a schema changes
+
+Subscribe your schema contract to `schema.published` and declare `"requires": ["schema-compatible"]` on each client contract. When a webhook or build job fires `event schema.published --id delivery-42`, Contract Graph checks the schema first, then fans out to every dependent client. Duplicate webhook retries with the same `--id` reuse the recorded receipt instead of rerunning work.
+
+Try the runnable [Unbrowse SDK repair demo](docs/monitoring.md#try-the-unbrowse-sdk-repair-demo) on a scratch copy of a real revision.
+
+### 3. Auto-fix regressions without touching your working tree
+
+Add `--repair` to `watch` or `event`. Your working checkout stays untouched while the runner prepares a verified patch in a detached Git worktree. Pick the right repair policy per contract:
+
+- **Deterministic command first (`--repair-command`)**: Run a trusted generator or formatter (such as `python3 generate.py`) before spending model tokens.
+- **Zero-token recall (`--recall-repair`)**: If the exact same failing snapshot, outcomes, and pinned verifiers match a previously verified fix, replay and re-verify that patch with zero model calls.
+- **Agent repair (default)**: Wake Codex (or Claude Code via `CONTRACT_REPAIR_AGENT=claude`) in the isolated worktree, verify the candidate in a second clean worktree against pinned tests, and write a reviewable `candidate.patch`. You decide when to `git apply`.
+- **Human gate (`--review-only`)**: Stop automatic repair and flag `review-required` for breaking changes that need a product decision.
+
+### 4. Monitor outside state (CI, open PRs, live APIs) without nagging every session
+
+Subscribe external checks to `"on": ["contract.tick"]` and run `service install` on macOS (or `watch --settle` and `tick --every` under your supervisor on Linux). Because local edits cannot fix an external outage, outside-state contracts never block a coding session's Stop hook. Instead, Contract Graph notifies you once when the failing set changes via `CONTRACT_NOTIFY_COMMAND` or an executable `~/.contracts/notify`.
+
+## Why not just pytest, Jest, or GitHub Actions?
+
+| Need | Plain test runner / CI | Contract Graph |
+| --- | --- | --- |
+| Keep your existing test suite | Runs `pytest`, `vitest`, `cargo test`, etc. | Wraps any test command with an exit code |
+| Stop agents from claiming fake "done" | Runs only if the agent remembers, or after you push | Hooks into Codex, Claude Code, and Antigravity prompts and Stop gates |
+| Avoid cascading test noise | Flat test list; one schema bug fails 40 client tests | Walks your dependency graph (`requires`, `uses_evidence_from`) and blocks dependents of failed prerequisites |
+| Unattended repair without test tampering | Reports red; you debug manually | Repairs in a detached Git worktree with pinned `verifier_inputs`, then emits a verified patch |
+
+## Quick start
+
+Requirements: Python 3.9 or later and Bash on macOS or Linux. Git enables affected-check caching and isolated repair. Automatic agent repair requires Git plus Codex CLI or Claude Code (`CONTRACT_REPAIR_AGENT=claude`).
+
+```sh
+git clone https://github.com/lekt9/contract-graph.git
+cd contract-graph
+make check
+python3 plugins/drive-contract/scripts/contract.py graph
+```
+
+Contract Graph verifies itself with `make check`. Its own standing contracts cover session completion, dependency ordering, cache invalidation, prompt matching, and isolated event repair.
+
+To run against another repository, pass `--project /path/to/your-repo` before the subcommand:
+
+```sh
+python3 plugins/drive-contract/scripts/contract.py --project /path/to/your-repo check
+python3 plugins/drive-contract/scripts/contract.py --project /path/to/your-repo view --open
+```
+
+## Command cheat sheet
 
 | Command | What it does |
 | --- | --- |
-| `check` | Run the full graph with fresh tests |
+| `check` | Run the full contract graph with fresh tests |
 | `check schema-compatible` | Run one contract and its prerequisites |
-| `check --affected --plan` | Explain which deterministic checks would run or reuse a pass |
-| `check --affected` | Reuse matching evidence where contracts opt in to caching |
-| `watch` | Watch declared input files and check the affected contracts when they change |
-| `event schema.published --id delivery-42` | Deliver a named event and deduplicate retries with the same ID |
-| `match "guest checkout"` | Find related contracts before adding or revising a guarantee |
-| `view --open` | Open the live graph and task list in a local browser tab |
+| `check --affected --plan` | Preview which cached checks would reuse a pass vs. run fresh |
+| `check --affected` | Run only contracts affected by workspace edits (for contracts with `"cache": true`) |
+| `watch` | Watch declared input files and recheck affected contracts on change (`--repair` to auto-fix) |
+| `event schema.published --id delivery-42` | Deliver a named event and deduplicate retries by delivery ID (`--repair` to auto-fix) |
+| `service install` | Install macOS `launchd` background watcher and `contract.tick` timer (`service status` to inspect) |
+| `match "guest checkout"` | Search existing contracts before adding or superseding a requirement |
+| `graph` | Print contracts, dependencies, event subscriptions, and repair policies |
+| `view --open` | Open the live local web viewer (**Neuron map**, **Task list**, and **Runs** receipts) |
 
-Use `--repair` on `watch` or `event` to propose a patch from a declared command, a previously verified repair, or Codex. A review-only contract can stop dispatch. An event run includes matching contracts, their downstream dependents, and the prerequisites needed for that selection. A failing prerequisite blocks its dependents. The runner pins the selected verifiers and emits a patch for review after a fresh recheck passes. Redeliver the same event ID to resume interrupted work.
+## Agent plugins and live viewer
 
-Try the [Unbrowse SDK repair demo](docs/monitoring.md#try-the-unbrowse-sdk-repair-demo) on a scratch copy of a real revision.
+Contract Graph runs standalone from the CLI and also ships a ready-made `drive-contract` plugin under `plugins/drive-contract/` for:
 
-## Find, then verify
+- **Codex**: Skills, session/prompt/stop hooks, and an optional native terminal footer showing live progress and blockers.
+- **Claude Code**: `/drive-contract:drive` skill plus prompt, tool, and stop hooks.
+- **Antigravity CLI (`agy`)**: `.antigravity-plugin/plugin.json` and native SessionStart, PostToolUse, and Stop hooks.
 
-1. **Find the contracts.** The prompt hook surfaces potentially relevant standing contracts before the agent edits. The agent reads the guarantees and decides which apply.
-2. **Verify the work.** The Stop hook asks the agent to check the contracts it armed or whose files it wrote, by name. The monitor (`service install`) checks everything else and reports failures when a session starts.
+Inside any project, `view --open` launches a read-only local browser UI where you can inspect the dependency graph (**Neuron map**), track active checks (**Task list**), and drill into event receipts and repair patches (**Runs**).
 
-See [Codex and Claude Code setup](docs/integrations.md) to enable prompt matching.
+See [Codex and Claude Code setup](docs/integrations.md) for installation instructions, prompt matching setup, and the Codex status line.
 
-The Codex plugin integrates with Codex through skills and session hooks. The optional terminal footer reflects contract progress inside Codex. The Contract Graph runner owns the checks and their evidence. A file watcher or external event producer can trigger checks while Codex is closed. With repair enabled, the runner starts Codex in a detached repair worktree. The original checkout stays available for your work while the runner prepares a patch for review.
+## Going deeper
 
-An event subscription is the **receptor** in the neuron analogy. It matches a signal such as `schema.published` and selects the contracts to check. Dependency edges determine which checks can run next. A failure can wake an agent. A passing check can finish without a model call.
+Under the hood, Contract Graph borrows two ideas: **build caches** (reuse deterministic test evidence until declared inputs or upstream evidence change) and **neurons** (an event subscription acts as a receptor that fires only the connected local chain of checks, waking an agent only on failure and costing zero tokens on a pass).
 
-A **contract-native agent** is a proposed next step. Its session loop would use the graph to choose the next task, resume from recorded evidence, and finish when the required checks pass. [Design and intuition](docs/design.md#a-contract-native-agent) describes how this could work on a harness such as Pi.
+A **contract-native agent** is the next step: an agent loop that uses the graph directly to pick the next task, resume from recorded evidence after interruptions, and finish only when required checks pass. Read [Design and intuition](docs/design.md#a-contract-native-agent) for the full design.
 
 ## Documentation
 
-- [Design and intuition](docs/design.md) explains the contract model, the build-cache analogy, and where the neuron analogy helps.
-- [Monitoring and repair](docs/monitoring.md) walks through a runnable example and explains delivery IDs, incidents, and operating a watcher.
-- [Command and declaration reference](docs/reference.md) covers declarations, caching, graph relationships, and session evidence.
-- [Codex and Claude Code](docs/integrations.md) covers installation, the plugin skills, the live viewer, and the native Codex footer.
+- [Design and intuition](docs/design.md): Why executable guarantees, build-layer caching, and graph propagation fit together.
+- [Monitoring and repair](docs/monitoring.md): Runnable local example, webhooks, delivery IDs, repair policies, and the Unbrowse SDK demo.
+- [Command and declaration reference](docs/reference.md): JSON schema, rules, superseding contracts, affected-check caching, and session commands.
+- [Codex and Claude Code setup](docs/integrations.md): Plugin installation, prompt matching, native Codex footer, and live browser viewer.

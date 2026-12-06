@@ -1,0 +1,26 @@
+{
+  "claim": "README.md links, anchors, CLI commands, and public quick-start workflows stay accurate to the repository",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_readme"
+  ],
+  "inputs": [
+    "README.md",
+    "docs/*.md",
+    "plugins/drive-contract/scripts/contract.py",
+    "tests/test_readme.py"
+  ],
+  "cache": true,
+  "role": "source",
+  "against": "b31ada8c",
+  "verifier_inputs": [
+    "tests/test_readme.py"
+  ],
+  "qualified": {
+    "at": "2026-12-06T02:49:00.973982+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}
