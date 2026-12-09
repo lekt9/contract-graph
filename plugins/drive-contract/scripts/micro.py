@@ -9,7 +9,7 @@ Four optional fields turn a contract into a gate one step of a workflow can pass
   score meets `threshold` (or stays under it with `higher_is_better: false`). No score is a failure (SCORE_MISSING).
 - `calibration`: a JSONL file of `{"id", "case", "expect": "pass"|"fail"}`. Before a scored gate counts, its test
   scores every case (handed one at a time as `DRIVE_CONTRACT_CASE`, a JSON file of the case), and the gate counts
-  only if it agrees with at least `min_agreement` of them and the set has a known-bad case. This is seen-red for a
+  only if it agrees with at least `min_agreement` of the known-good cases and, separately, of the known-bad ones. This is seen-red for a
   judge: one that passes a known-bad case is a rubber stamp (JUDGE_UNCALIBRATED). The result is kept per digest of
   the definition, calibration file, skills and verifier files, so it reruns only when one of them changes.
 - `outputs`: project-relative files the test writes. After a pass each must exist (OUTPUT_MISSING) and its hash goes
@@ -231,9 +231,16 @@ def calibrate(project, contract, env, *, reuse=True):
         rows.append({'id': case['id'], 'expect': case['expect'], 'score': score, 'said': said})
     agree = sum(1 for r in rows if r['said'] == r['expect']) / len(rows)
     need = float(dict(contract.score).get('min_agreement', DEFAULT_AGREEMENT))
-    bad_scored_low = [r for r in rows if r['expect'] == 'fail' and r['said'] == 'fail']
-    record = {'key': key, 'agreement': round(agree, 4), 'min_agreement': need, 'cases': rows,
-              'ok': agree >= need and bool(bad_scored_low)}
+
+    def share(label):
+        same = [r for r in rows if r['expect'] == label]
+        return sum(1 for r in same if r['said'] == label) / len(same)
+
+    # Agreement must hold for each label on its own: otherwise a judge that rejects everything clears the bar
+    # whenever the set has more bad cases than good ones.
+    good, bad = share('pass'), share('fail')
+    record = {'key': key, 'agreement': round(agree, 4), 'good_agreement': round(good, 4), 'bad_agreement': round(bad, 4),
+              'min_agreement': need, 'cases': rows, 'ok': good >= need and bad >= need}
     kept.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     kept.write_text(json.dumps(record, indent=1) + '\n')
     return record
@@ -244,8 +251,9 @@ def describe_calibration(contract, record):
         return f'CALIBRATED agreement {record["agreement"]:.2f} on {len(record["cases"])} cases'
     wrong = [f'{r["id"]} (expected {r["expect"]}, said {r["said"]}, score {r["score"]})'
              for r in record['cases'] if r['said'] != r['expect']]
-    return (f'JUDGE_UNCALIBRATED {contract.name}: agreement {record["agreement"]:.2f} < {record["min_agreement"]:.2f}'
-            f' or no known-bad case scored low; wrong on: {", ".join(wrong) or "none"}')
+    return (f'JUDGE_UNCALIBRATED {contract.name}: known-good agreement {record["good_agreement"]:.2f}, known-bad '
+            f'agreement {record["bad_agreement"]:.2f}, each must reach {record["min_agreement"]:.2f}; wrong on: '
+            f'{", ".join(wrong) or "none"}')
 
 
 # -- outputs -----------------------------------------------------------------------------------------------------
