@@ -5,7 +5,8 @@
     "-m",
     "unittest",
     "tests.test_micro_harness.MicroHarness.test_a_judge_counts_only_after_it_scores_known_bad_cases_low",
-    "tests.test_micro_harness.MicroHarness.test_a_calibration_set_needs_a_known_bad_case"
+    "tests.test_micro_harness.MicroHarness.test_a_calibration_set_needs_a_known_bad_case",
+    "tests.test_micro_harness.MicroHarness.test_a_judge_that_rejects_everything_never_counts_however_many_bad_cases_there_are"
   ],
   "inputs": [
     "plugins/drive-contract/scripts/*.py",

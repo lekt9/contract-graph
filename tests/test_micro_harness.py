@@ -166,6 +166,16 @@ class MicroHarness(unittest.TestCase):
         self.assertNotEqual(drifted.returncode, 0)
         self.assertIn('JUDGE_UNCALIBRATED', drifted.stdout)
 
+    def test_a_judge_that_rejects_everything_never_counts_however_many_bad_cases_there_are(self):
+        calib = self.calibration([{'id': 'good', 'case': {'text': 'one look'}, 'expect': 'pass'}]
+                                 + [{'id': f'bad{i}', 'case': {'text': f'off look {i}'}, 'expect': 'fail'} for i in range(5)])
+        (self.project / 'draft').write_text('one look')
+        nay = self.script('nay', JUDGE.format(mode='0.1'))
+        done = self.cli('declare', 'x', '--name', 'nay', '--score-threshold', '0.5', '--calibration', calib, '--test', nay)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn('JUDGE_UNCALIBRATED', done.stderr)
+        self.assertIn('known-good agreement 0.00', done.stderr)
+
     def test_a_calibration_set_needs_a_known_bad_case(self):
         calib = self.calibration([{'id': 'good', 'case': {'text': 'one look'}, 'expect': 'pass'}])
         judge = self.script('judge', JUDGE.format(mode=DISCERNING))
