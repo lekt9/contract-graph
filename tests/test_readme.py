@@ -36,7 +36,7 @@ def markdown_headings(path):
 
 def cli_subcommands():
     out = subprocess.check_output([sys.executable, str(CONTRACT_CLI), '--help'], text=True)
-    match = re.search(r'\{([a-z,]+)\}', out)
+    match = re.search(r'\{([a-z,-]+)\}', out)
     if not match:
         raise AssertionError(f'Could not parse subcommands from contract.py --help:\n{out}')
     return set(match.group(1).split(','))

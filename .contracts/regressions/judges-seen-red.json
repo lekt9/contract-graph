@@ -1,0 +1,20 @@
+{
+  "claim": "A scored judge counts only after it scores its known-bad calibration cases low, at declare and at every check",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_micro_harness.MicroHarness.test_a_judge_counts_only_after_it_scores_known_bad_cases_low",
+    "tests.test_micro_harness.MicroHarness.test_a_calibration_set_needs_a_known_bad_case"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/*.py",
+    "tests/test_micro_harness.py"
+  ],
+  "against": "361d3127",
+  "qualified": {
+    "at": "2026-12-09T05:20:04.254252+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

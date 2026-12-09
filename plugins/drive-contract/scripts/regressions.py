@@ -15,6 +15,7 @@ import sys
 from tempfile import NamedTemporaryFile
 from typing import Optional, Union
 
+import micro
 import witness_plan
 
 
@@ -43,6 +44,10 @@ class Contract:
     sources: tuple = ()
     supersedes: tuple = ()
     rule: str = ''
+    skills: tuple = ()
+    score: Optional[tuple] = None
+    calibration: str = ''
+    outputs: tuple = ()
 
     @property
     def prerequisites(self):
@@ -60,6 +65,7 @@ class Contract:
             data['repair'] = self.repair
         if self.qualified is not None:
             data['qualified'] = dict(self.qualified)
+        data.update(micro.definition_fields(self))
         return data
 
 
@@ -97,7 +103,8 @@ def command_argv(value):
 
 def parse_contract(name, data):
     fields = {'claim', 'test', 'requires', 'uses_evidence_from', 'inputs', 'cache', 'on',
-              'verifier_inputs', 'repair', 'role', 'against', 'qualified', 'scope', 'sources', 'supersedes'}
+              'verifier_inputs', 'repair', 'role', 'against', 'qualified', 'scope', 'sources', 'supersedes',
+              'skills', 'score', 'calibration', 'outputs'}
     if not isinstance(data, dict) or set(data) - fields:
         raise ValueError(f'{name} contains an invalid contract definition')
     claim = data.get('claim')
@@ -138,7 +145,7 @@ def parse_contract(name, data):
         raise ValueError(f'{name} against must be a non-empty string')
     qualified = data.get('qualified')
     if qualified is not None:
-        if (not isinstance(qualified, dict) or qualified.get('by') not in ('pre-work', 'control', 'empty-world', 'unqualified')
+        if (not isinstance(qualified, dict) or qualified.get('by') not in ('pre-work', 'control', 'empty-world', 'unqualified', 'calibration')
                 or not all(isinstance(value, (str, int)) for value in qualified.values())):
             raise ValueError(f'{name} qualified must record how the test was seen to fail')
         qualified = tuple(sorted(qualified.items()))
@@ -149,8 +156,9 @@ def parse_contract(name, data):
         raise ValueError(f'{name} sources must contain nonempty references')
     if any(not NAME_PATTERN.fullmatch(target) for target in values['supersedes']):
         raise ValueError(f'{name} supersedes must contain contract names')
+    gate = micro.parse_fields(name, data)
     return Contract(name, claim, tuple(test), cache=cache, repair=repair, role=role, against=against.strip(),
-                    qualified=qualified, scope=scope, **values)
+                    qualified=qualified, scope=scope, **values, **gate)
 
 
 def order(contracts, targets=()):
@@ -367,6 +375,8 @@ def definition_digest(contract):
         definition.append({'repair': contract.repair})
     if contract.scope or contract.supersedes:
         definition.append({'scope': contract.scope, 'supersedes': contract.supersedes})
+    if micro.is_gate(contract) or contract.calibration:
+        definition.append({'gate': micro.definition_fields(contract)})
     return hashlib.sha256(json.dumps(definition).encode()).hexdigest()
 
 
@@ -423,12 +433,14 @@ def save_check_results(project, contracts, results, started, evidence, reused, w
         write_check_history(project, history)
 
 
-def run_logged(project, name, argv, label):
+def run_logged(project, name, argv, label, env=None, extra=(), verdict=True):
     """Run one test, streaming its output as before, and keep it as the contract's run log (gates.write_log)."""
     from gates import write_log
-    kept = [f'CHECK {name} {label}\n']
+    kept = [f'CHECK {name} {label}\n', *(f'{line}\n' for line in extra)]
+    for line in extra:
+        print(line, flush=True)
     process = subprocess.Popen(argv, cwd=project, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, text=True, errors='replace')
+                               stderr=subprocess.STDOUT, text=True, errors='replace', env=env)
     with process.stdout:
         for line in process.stdout:
             sys.stdout.write(line)
@@ -436,7 +448,8 @@ def run_logged(project, name, argv, label):
     code = process.wait()
     sys.stdout.flush()
     status = 'PASS' if code == 0 else 'FAIL'
-    kept.append(f'{status} {name} exit {code}\n')
+    # A gate (micro.py) writes its own verdict after reading the score and outputs, so its log names only the exit.
+    kept.append(f'{status} {name} exit {code}\n' if verdict else f'EXIT {code} {name}\n')
     text = ''.join(kept)
     try:
         write_log(project, name, text)
@@ -453,6 +466,12 @@ def check(project, plan, *, affected=False, whole_workspace=True, outputs=None, 
     started = datetime.now(timezone.utc).isoformat()
     results = {}
     reused = set()
+    produced = {}
+    gate_evidence = {}
+    try:
+        history = read_check_history(project)
+    except (OSError, ValueError):
+        history = {}
     contracts = tuple(entry.contract for entry in plan.entries)
     if affected and plan.note:
         print(plan.note, flush=True)
@@ -464,9 +483,27 @@ def check(project, plan, *, affected=False, whole_workspace=True, outputs=None, 
                    if (results[dep] if dep in results else (assume or {}).get(dep)) != 'PASS']
         if blocked:
             status, detail = 'BLOCKED', f' (requires {", ".join(blocked)})'
-        elif entry.reuse:
+        elif entry.reuse and not micro.is_gate(contract, produced, history):
             status, detail = 'PASS', ''
             reused.add(name)
+        elif micro.is_gate(contract, produced, history):
+            # A micro-harness gate always re-reads its skills, calibration and upstream outputs (micro.py).
+            try:
+                status, detail, text, found = micro.run_gate(project, contract, label, produced=produced,
+                                                             history=history, run_logged=run_logged)
+            except (OSError, ValueError) as error:
+                status, detail, text, found = 'FAIL', f' ({error})', str(error), {}
+            try:
+                from gates import write_log
+                write_log(project, name, text)
+            except (OSError, ValueError):
+                pass
+            if status == 'PASS':
+                gate_evidence[name] = found
+                if 'outputs' in found:
+                    produced[name] = found['outputs']
+            if outputs is not None:
+                outputs[name] = text
         else:
             print(f'CHECK {name} {label}', flush=True)
             try:
@@ -500,6 +537,9 @@ def check(project, plan, *, affected=False, whole_workspace=True, outputs=None, 
             if affected:
                 print('Inputs changed during the check. Run it again for current evidence.', file=sys.stderr)
                 results = {name: 'STALE' if status == 'PASS' else status for name, status in results.items()}
+    for name, found in gate_evidence.items():
+        if results.get(name) == 'PASS':
+            evidence[name] = {**evidence.get(name, {}), **found}
     try:
         save_check_results(project, contracts, results, started, evidence, reused,
                            workspace if whole_workspace else None)

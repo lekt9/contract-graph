@@ -1,0 +1,19 @@
+{
+  "claim": "A scored gate passes only when its test reports a score at or past its threshold; a missing score fails",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_micro_harness.MicroHarness.test_a_scored_gate_passes_only_at_its_threshold_and_a_missing_score_fails"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/*.py",
+    "tests/test_micro_harness.py"
+  ],
+  "against": "361d3127",
+  "qualified": {
+    "at": "2026-12-09T05:20:02.737285+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}
