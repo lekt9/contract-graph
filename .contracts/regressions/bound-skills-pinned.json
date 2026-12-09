@@ -1,0 +1,20 @@
+{
+  "claim": "A gate's bound skills are pinned by hash, handed to its test, and a changed or missing skill fails it",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_micro_harness.MicroHarness.test_a_bound_skill_is_pinned_handed_to_the_test_and_a_changed_skill_fails_the_gate",
+    "tests.test_micro_harness.MicroHarness.test_declaring_an_unknown_skill_is_refused"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/*.py",
+    "tests/test_micro_harness.py"
+  ],
+  "against": "361d3127",
+  "qualified": {
+    "at": "2026-12-09T05:20:00.555767+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "claim": "A contract's declared outputs are hashed into its receipt and handed to dependents, which refuse a changed output",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_micro_harness.MicroHarness.test_outputs_are_hashed_and_handed_to_dependents_and_a_missing_output_fails",
+    "tests.test_micro_harness.MicroHarness.test_a_dependent_refuses_an_upstream_output_changed_since_it_passed"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/*.py",
+    "tests/test_micro_harness.py"
+  ],
+  "against": "361d3127",
+  "qualified": {
+    "at": "2026-12-09T05:20:06.101351+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

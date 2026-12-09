@@ -112,6 +112,24 @@ python3 plugins/drive-contract/scripts/contract.py --project /path/to/your-repo 
 | `match "guest checkout"` | Search existing contracts before adding or superseding a requirement |
 | `graph` | Print contracts, dependencies, event subscriptions, and repair policies |
 | `view --open` | Open the live local web viewer (**Neuron map**, **Task list**, and **Runs** receipts) |
+| `pin-skills look-gate` | Take a bound skill's changed text on purpose, after reading the change |
+
+## Gates that chain: a mechanical skill graph
+
+A contract can also act as one step of a workflow (a micro-harness gate). Four optional declare flags:
+
+| Flag | What it guarantees |
+| --- | --- |
+| `--skill <name>` | The skill is bound to this gate and pinned by the hash of its `SKILL.md`. The test and any repair get exactly that file (`DRIVE_CONTRACT_SKILLS`). An edited or missing skill fails the gate (`SKILL_CHANGED`, `SKILL_MISSING`) until `pin-skills` takes the change. |
+| `--score-threshold 0.5` | The test prints `DRIVE_CONTRACT_SCORE=<number>`. The gate passes only at or past the threshold (`--score-lower-is-better` for the other way). No score is a failure. |
+| `--calibration cases.jsonl` | A scored judge counts only once it judges known cases right: each line is `{"id", "case", "expect": "pass"\|"fail"}`, handed to the test as `DRIVE_CONTRACT_CASE`. The set needs a known-bad case, and the judge must agree with `--min-agreement` of them (default 0.8). This is seen-red for a judge: one that passes a known-bad case is a rubber stamp (`JUDGE_UNCALIBRATED`). It reruns whenever the test, the cases, the skills or the verifier files change. |
+| `--output out/prompt.txt` | The file's hash goes into the receipt, and dependents get it as `DRIVE_CONTRACT_UPSTREAM`. A dependent refuses a file changed since its producer passed (`UPSTREAM_OUTPUT_CHANGED`). |
+
+```sh
+contract.py declare "The shot prompt holds one look" --name look-gate \
+  --skill happywan-mv-prompt --score-threshold 0.5 --calibration calib/look.jsonl \
+  --output out/prompt.txt --test python3 judge_look.py
+```
 
 ## Agent plugins and live viewer
 

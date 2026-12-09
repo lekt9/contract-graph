@@ -101,7 +101,15 @@ def qualify(project, contract, *, control=None, unqualified=None):
         if not unqualified.strip():
             raise ValueError('Give the reason with --unqualified "<why no control can make this test fail>"')
         return {'by': 'unqualified', 'reason': unqualified.strip(), 'at': at}
+    if contract.calibration:
+        # A calibrated judge is seen to fail by scoring its own known-bad cases low (micro.py).
+        from micro import qualify as qualify_judge
+        return qualify_judge(project, contract)
     code, output = run_test(project, contract.test)
+    if contract.score is not None and code == 0:
+        from micro import verdict
+        if verdict(contract, code, output) is not None:
+            return {'by': 'pre-work', 'exit': 1, 'at': at}
     if code != 0:
         return {'by': 'pre-work', 'exit': code, 'at': at}
     tried = ['pre-work (it passes now)']

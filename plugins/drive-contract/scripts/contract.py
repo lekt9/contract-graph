@@ -195,6 +195,18 @@ def main():
                         help='reuse a verified patch for the exact same failing snapshot')
     policy.add_argument('--review-only', action='store_const', const='review', dest='repair_policy',
                         help='request user review when this check fails')
+    declare.add_argument('--skill', action='append', default=[], dest='skills',
+                         help='installed skill bound to this gate, pinned by the hash of its SKILL.md (repeatable)')
+    declare.add_argument('--score-threshold', type=float,
+                         help='the test prints DRIVE_CONTRACT_SCORE=<number>; it passes only at or past this')
+    declare.add_argument('--score-lower-is-better', action='store_true',
+                         help='pass only when the score stays under the threshold')
+    declare.add_argument('--min-agreement', type=float,
+                         help='share of calibration cases a judge must agree with (default 0.8)')
+    declare.add_argument('--calibration', metavar='JSONL',
+                         help='known-good and known-bad cases the scored test must judge right before it counts')
+    declare.add_argument('--output', action='append', default=[], dest='outputs',
+                         help='project-relative file the test writes, hashed and handed to dependents (repeatable)')
     declare.add_argument('--scope', default='', help='stable scope for the guarantee')
     declare.add_argument('--source', action='append', default=[], help='prompt or issue reference')
     declare.add_argument('--supersedes', action='append', default=[], help='standing contract this explicitly replaces')
@@ -236,6 +248,7 @@ def main():
     check.add_argument('names', nargs='*')
     commands.add_parser('graph').add_argument('names', nargs='*')
     commands.add_parser('remove').add_argument('name')
+    commands.add_parser('pin-skills', help="take a bound skill's current text on purpose").add_argument('name')
     match = commands.add_parser('match', help='rank related active contracts for review')
     match.add_argument('claim')
     match.add_argument('--scope', help='only search this exact scope')
@@ -314,6 +327,8 @@ def main():
             results = match(args.project.resolve(strict=True), args.claim, args.scope, model, adapter, args.limit)
             print(json.dumps(results, indent=2))
             return 0
+        if args.verb == 'pin-skills':
+            return pin_skills(args.project.resolve(strict=True), args.name)
         if args.verb in {'check', 'graph', 'remove'}:
             return project_command(args.project.resolve(strict=True), args, session)
         if not session:
@@ -411,6 +426,7 @@ def archive_command(run, args):
             }
             if args.verifier_inputs is not None:
                 definition['verifier_inputs'] = args.verifier_inputs
+            definition.update(gate_definition(run.project, args))
             declaration = regressions.validate_declaration(run.project, args.name, definition)
             from dataclasses import replace
             from gates import qualify
@@ -425,7 +441,7 @@ def archive_command(run, args):
             if (args.name or args.requires or args.uses_evidence_from or args.input or args.cache or args.on
                     or args.verifier_inputs is not None or repair is not None or args.role or args.against
                     or args.control or args.unqualified is not None
-                    or args.scope or args.source or args.supersedes):
+                    or args.scope or args.source or args.supersedes or gate_flags(args)):
                 raise ValueError('Standing test declaration flags require --test')
             if action != 'sequence' and (args.kind or args.surface or args.enforce_witnesses):
                 raise ValueError('--kind, --surface, and --enforce-witnesses require --action sequence')
@@ -614,6 +630,57 @@ def validate_registered_witness(run, cid):
     if name and name not in regressions.load(run.project):
         raise ValueError(f'{name} is no longer an active standing contract')
     return name
+
+
+def gate_flags(args):
+    return bool(args.skills or args.score_threshold is not None or args.score_lower_is_better
+                or args.min_agreement is not None or args.calibration or args.outputs)
+
+
+def gate_definition(project, args):
+    """The micro-harness fields of a declaration (micro.py): pinned skills, score, calibration, outputs."""
+    import micro
+    data = {}
+    if args.skills:
+        data['skills'] = micro.pin(project, args.skills)
+    if args.score_threshold is not None:
+        data['score'] = {'threshold': args.score_threshold}
+        if args.score_lower_is_better:
+            data['score']['higher_is_better'] = False
+        if args.min_agreement is not None:
+            data['score']['min_agreement'] = args.min_agreement
+    elif args.score_lower_is_better or args.min_agreement is not None or args.calibration:
+        raise ValueError('--score-lower-is-better, --min-agreement and --calibration need --score-threshold')
+    if args.calibration:
+        data['calibration'] = args.calibration
+        micro.load_cases(project, regressions.parse_contract('calibration', {
+            'claim': 'x', 'test': ['true'], 'score': data['score'], 'calibration': args.calibration}))
+    if args.outputs:
+        data['outputs'] = args.outputs
+    return data
+
+
+def pin_skills(project, name):
+    """Re-pin a contract's bound skills to their current SKILL.md, after reading the change."""
+    import micro
+    with regressions.mutation_lock(project):
+        contracts = regressions.load_registry(project)
+        if name not in contracts:
+            raise ValueError(f'Unknown contract {name}')
+        contract = contracts[name]
+        if contract.rule:
+            raise ValueError(f'{name} is generated by .contracts/rules/{contract.rule}.json; pin there')
+        if not contract.skills:
+            raise ValueError(f'{name} binds no skills')
+        path = regressions.definition_path(project, name)
+        data = json.loads(path.read_text())
+        before = {n: sha for n, sha in contract.skills}
+        data['skills'] = micro.pin(project, list(before))
+        path.write_text(json.dumps(data, indent=2) + '\n')
+        for pin in data['skills']:
+            state = 'unchanged' if before[pin['name']] == pin['sha256'] else f'{before[pin["name"]][:12]} -> {pin["sha256"][:12]}'
+            print(f'PINNED {pin["name"]} {state}')
+    return 0
 
 
 def standing_action(run, name):
