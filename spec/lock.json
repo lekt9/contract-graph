@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "specs": {
+    "spec/app/stopCheck.md": {
+      "@document": [
+        "8747d823740d"
+      ],
+      "## Story: Finish a read-only follow-up without repeating successful checks": [
+        "e3b0c44298fc"
+      ],
+      "Story: Finish a read-only follow-up without repeating successful checks / Reuse requires a complete pass for the same request": [
+        "9e8d23e0e891",
+        "b667b575832b"
+      ]
+    },
+    "spec/index.md": {
+      "@document": [
+        "265d31a178aa"
+      ]
+    }
+  },
+  "contracts": {},
+  "unproved": {}
+}

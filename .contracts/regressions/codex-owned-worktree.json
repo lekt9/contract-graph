@@ -1,0 +1,17 @@
+{
+  "claim": "Codex resolves relative edits in a different repository only for a matching session and locked task",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_codex_writes.CodexWrites.test_relative_edit_in_an_owned_task_from_a_separate_repository"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/codex_writes.py"
+  ],
+  "qualified": {
+    "at": "2026-12-15T05:49:33.141846+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

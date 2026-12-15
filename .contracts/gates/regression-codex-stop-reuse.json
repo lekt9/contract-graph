@@ -1,0 +1,22 @@
+{
+  "name": "regression-codex-stop-reuse",
+  "stage": 5,
+  "layer": "regression",
+  "fault_class": "state-integrity",
+  "regression": true,
+  "claim": "Recheck changed inputs in their worktree and settle unchanged verified Codex turns",
+  "test": [
+    "python3",
+    "tests/test_codex_stop_reuse.py"
+  ],
+  "verifier_inputs": [
+    "tests/test_codex_stop_reuse.py",
+    ".contracts/gates/regression-codex-stop-reuse.json"
+  ],
+  "requires": [],
+  "required_flagship_skills": [
+    "lekt9/contract-graph",
+    "harness-regression-forge"
+  ],
+  "skill_binding": true
+}

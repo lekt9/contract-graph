@@ -1,0 +1,19 @@
+{
+  "claim": "Codex Stop prompts once per verified worktree change and keeps failed or stale checks pending",
+  "test": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_codex_stop_reuse",
+    "tests.test_codex_writes"
+  ],
+  "inputs": [
+    "plugins/drive-contract/scripts/*.py",
+    "tests/test_codex*.py"
+  ],
+  "qualified": {
+    "at": "2026-12-15T05:37:58.566969+00:00",
+    "by": "pre-work",
+    "exit": 1
+  }
+}

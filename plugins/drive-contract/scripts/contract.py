@@ -144,11 +144,16 @@ def project_command(project, args, session):
     if args.plan:
         print_plan(plan, history)
         return 0
+    run = Run(project, session, codex=args.codex) if session else None
+    if run and run.codex:
+        from stop_receipts import begin_check
+        checked = begin_check(run, contracts, selected)
     results = regressions.check(project, plan, affected=args.affected, whole_workspace=not args.names)
-    if session:
-        run = Run(project, session, codex=args.codex)
+    if run:
         with run.lock():
             state = run.load(run.regression_file)
+            if run.codex and checked:
+                state.setdefault('checked', {}).update(checked)
             # A check of named contracts (what the Stop hook asks a session for) adds its results to the session's.
             state['results'] = {**state.get('results', {}), **results} if args.names else results
             run.save(state, run.regression_file)
