@@ -15,6 +15,7 @@ PLUGIN_SCRIPTS = Path(__file__).resolve().parent
 MAX_BLOCKS = 40
 MAX_STALLS = 2
 CODEX = '--codex' in sys.argv[1:]
+stop_messages = []
 
 
 def send(event, message, warning=None):
@@ -27,8 +28,31 @@ def send(event, message, warning=None):
         }
     if warning:
         output['systemMessage'] = warning
+    if CODEX and event == 'Stop':
+        stop_messages.append(output)
+        return
     if output:
         print(json.dumps(output))
+
+
+def codex_stop(event):
+    from codex_writes import projects
+    start = Path(event['cwd']).resolve()
+    relocated = set()
+    for project, written in projects(start, event, relocated=relocated).items():
+        try:
+            handle(dict(event, cwd=str(project), written=written, relocated=relocated if project == start else set()))
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            send('Stop', None, f'Cannot evaluate contracts in {project}: {error}')
+    combined = {}
+    for key in ('reason', 'systemMessage'):
+        values = [message[key] for message in stop_messages if key in message]
+        if values:
+            combined[key] = '\n'.join(values)
+    if 'reason' in combined:
+        combined['decision'] = 'block'
+    if combined:
+        print(json.dumps(combined))
 
 
 def monitor_news(run):
@@ -187,36 +211,59 @@ def scoped_stop(run, event, warning=None):
     if not declaration_files(run.project):
         send('Stop', None, warning)
         return
-    written = session_writes(run.project, event.get('transcript_path'), event['cwd'], event.get('touched_files') or ())
-    names = reached(run.project, list(load(run.project).values()), event.get('transcript_path'), event['cwd'],
+    written = event['written'] if CODEX else session_writes(
+        run.project, event.get('transcript_path'), event['cwd'], event.get('touched_files') or ())
+    if CODEX:
+        state = run.load(run.regression_file)
+        prior = set(state.get('written', ()))
+        if prior.intersection(event['relocated']):
+            prior.difference_update(event['relocated'])
+            state['written'] = sorted(prior)
+            run.save(state, run.regression_file)
+        written.update(prior)
+    contracts = load(run.project)
+    names = reached(run.project, list(contracts.values()), event.get('transcript_path'), event['cwd'],
                     written=written)
     if not names:
         news = monitor_news(run)
         notes = [line for line in (warning, '\n'.join(news) if news else None) if line]
         send('Stop', None, '\n'.join(notes) or None)
         return
-    regression_stop(run, event.get('stop_hook_active', False), warning=warning, names=names,
-                    digest=writes_digest(run.project, written))
+    regression_stop(run, event.get('stop_hook_active', False), contracts, names, written, warning)
 
 
-def regression_stop(run, continuation, warning=None, names=None, digest=''):
+def regression_stop(run, continuation, contracts, names, written, warning):
     """Ask the session to check, then to repair, the contracts in `names`.
 
     The same failures with no new write by the session hold it once: when it was last held for exactly these
     failures and has written nothing since (`digest`), a repeat check or a new prompt lets it stop with one note.
     Whatever it could do about them it was told; holding it again only repeats that. A new write holds it again."""
-    every = standing_names(run.project)
-    names = every if names is None else names & every
-    if not names:
-        send('Stop', None, warning)
-        return
+    every = set(contracts)
+    digest = writes_digest(run.project, written)
     state = run.load(run.regression_file)
     if state.get('disarmed'):
         run.regression_file.unlink()
         return
+    if CODEX:
+        from stop_receipts import fingerprints, pending
+        state['written'] = sorted(written)
+        current = fingerprints(run, contracts, names)
+        full = names == every
+        names = pending(state, names, current)
+        digest = hashlib.sha256(json.dumps([digest, current], sort_keys=True).encode()).hexdigest()
+        if not names:
+            settled = {key: state[key] for key in ('settled', 'runner', 'written')}
+            if settled != run.load(run.regression_file):
+                run.save(settled, run.regression_file)
+            send('Stop', None, warning)
+            return
+        if full:
+            names = every
+            state['requested'] = sorted(every)
     results = state.pop('results', {})
     if not continuation:
-        state = {key: state[key] for key in ('held', 'released') if key in state}
+        state = {key: state[key] for key in ('held', 'released', 'settled', 'requested', 'runner', 'written')
+                 if key in state}
         results = {}
     failing = sorted(name for name, status in results.items() if name in names and status != 'PASS')
     if names.issubset(results) and not failing:
@@ -254,6 +301,10 @@ def regression_stop(run, continuation, warning=None, names=None, digest=''):
 
 if __name__ == '__main__':
     try:
-        handle(json.load(sys.stdin))
+        event = json.load(sys.stdin)
+        if CODEX and event['hook_event_name'] == 'Stop':
+            codex_stop(event)
+        else:
+            handle(event)
     except (KeyError, OSError, TypeError, ValueError) as error:
         print(f'drive-contract hook: {error}', file=sys.stderr)
